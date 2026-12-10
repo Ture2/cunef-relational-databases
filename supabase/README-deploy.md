@@ -106,6 +106,11 @@ dataset): `node comp-build.mjs --new-key` prints a strong random passphrase once
 every change. A passphrase of your own must have 20+ characters mixing three of: lower case, upper case, digits,
 symbols.
 
+**Groups (who may play):** in Teacher mode → Groups, create a group per year or class, tick the students and
+Move them into it, then Close now, or set **Close automatically on** a date and time. Students in no group can
+always play; a closed group's students can still sign in and see their attempts (`docs/game-quiz.md` §17). The
+groups need the migration `20261210120000_comp_groups.sql` (step 5) and the new function (step 6).
+
 **After the course (retention):** once grades and oral checks are closed, open `supabase/purge.sql`, set the
 cut-off date on its first line and run it in the SQL Editor: it deletes the attempts and answers started before
 that date and keeps the badges. Deleting a user in Authentication → Users deletes everything of that student.

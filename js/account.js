@@ -80,6 +80,12 @@ const AccountMenu = (() => {
       return;
     }
     const got = st.modes.filter((m) => m.badge).length;
+    // A closed group (docs/game-quiz.md §17): no attempts left to count, only the record.
+    if (st.closed || (st.closesAt && Date.parse(st.closesAt) <= Date.now())) {
+      comp.innerHTML = `${h}<p class="account-note">${esc(t('The competition is closed for your group.'))}</p>
+        <p class="account-sub">${esc(t('{n} of 5 badges', { n: got }))}</p>${links}`;
+      return;
+    }
     const rows = st.modes.map((m) => `<li>
         <span class="account-kw">${esc(m.kw)}</span>
         <span class="account-left">${esc(t('{n} of {total} left', { n: m.left, total: st.daily }))}</span>

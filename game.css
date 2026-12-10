@@ -1010,3 +1010,121 @@ a.wr-tile.is-mixed:hover { background: #ffe27a; }
   .wr-hstrip, .wr-hmode-count { grid-column: 1 / -1; }
   .wr-hmode-count { text-align: left; }
 }
+
+/* ---- Groups (docs/game-quiz.md §17) ----------------------------------------------------------------------
+   The loud element is the sign: a shop-door plate hanging from a pixel nail, green Open or red Closed. The
+   teacher sees it per group, the student of a closed group sees the same sign. The rest reuses the board. */
+.wr-ttabs.wr-sides.is-small { display: inline-flex; margin: 0 0 16px; }
+.wr-ttabs .wr-side-btn { padding: 6px 14px; }
+.wr-select-in { width: auto; min-height: 36px; padding: 5px 8px; font: .88rem/1.2 var(--sans); cursor: pointer; }
+
+.wr-sign {
+  position: relative; display: inline-grid; place-items: center; min-width: 7.5em; margin: 22px 0 6px !important; padding: 10px 18px 12px;
+  border: 3px solid var(--wr-cab-ink); background: var(--wr-ok); color: #ffffff; box-shadow: 4px 4px 0 0 var(--wr-shadow);
+  font: 700 1.6rem/1 var(--wr-display); letter-spacing: .02em; text-align: center;
+}
+.wr-sign.is-closed { background: var(--wr-p2); }
+/* The string (a stepped inverted V) and the nail it hangs from. */
+.wr-sign::before {
+  content: ""; position: absolute; left: 22%; right: 22%; top: -21px; height: 18px; background: var(--wr-cab-ink);
+  clip-path: polygon(50% 0, 100% 100%, calc(100% - 3px) 100%, 50% 4px, 3px 100%, 0 100%);
+}
+.wr-sign::after { content: ""; position: absolute; left: calc(50% - 4px); top: -26px; width: 8px; height: 8px; background: var(--wr-cab-ink); }
+
+/* A group's state in lists: a small status badge. */
+.wr-gchip { display: inline-block; padding: 1px 8px; border: 2px solid; border-radius: 999px; font: 700 .72rem/1.3 var(--sans); white-space: nowrap; }
+.wr-gchip.is-open { color: var(--wr-ok); border-color: var(--wr-ok); background: var(--wr-tint-ok); }
+.wr-gchip.is-scheduled { color: var(--wr-coin-text); border-color: var(--wr-coin-text); background: var(--wr-tint-coin); }
+.wr-gchip.is-closed { color: var(--wr-p2); border-color: var(--wr-p2); background: var(--wr-tint-p2); }
+.wr-gchip.is-free { color: var(--wr-muted); border-color: var(--wr-rule); background: var(--wr-panel); }
+.wr-person[aria-current="true"] .wr-gchip { box-shadow: 0 0 0 2px var(--wr-panel); }
+
+/* The groups list (left) */
+.wr-gnew { display: flex; gap: 8px; }
+.wr-gnew .wr-input { min-width: 0; flex: 1 1 auto; min-height: 36px; font-size: .9rem; }
+.wr-gitem { grid-template-columns: minmax(0, 1fr) auto; }
+.wr-gitem .wr-gmeta { grid-column: 1; color: var(--wr-muted); font: .78rem/1.3 var(--sans); }
+.wr-gitem .wr-gchip { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.wr-person[aria-current="true"] .wr-gmeta { color: #d7d4ee; }
+.wr-gitem:last-child { border-top: 2px dashed var(--wr-rule); }
+.wr-pgroup { grid-column: 1; color: var(--wr-p1); font: 700 .74rem/1.3 var(--sans); overflow-wrap: anywhere; }
+.wr-person[aria-current="true"] .wr-pgroup { color: var(--wr-marquee); }
+
+/* The chosen group (right): name and actions, the sign with its controls, the roster. */
+.wr-gacts, .wr-gedit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wr-gedit { flex: 1 1 100%; }
+.wr-gedit .wr-input { flex: 1 1 16em; min-width: 0; max-width: 28em; }
+.wr-gconfirm { margin-top: 12px; }
+.wr-gconfirm p { margin: 0; }
+.wr-gnote { max-width: 60ch; margin-top: 10px !important; color: var(--wr-muted); font-size: .92rem; }
+.wr-gate {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px 26px; margin-top: 16px; padding: 8px 20px 16px;
+  border: 2px solid var(--wr-ok); background: var(--wr-tint-ok);
+}
+.wr-gate.is-scheduled { border-color: var(--wr-coin-text); background: var(--wr-tint-coin); }
+.wr-gate.is-closed { border-color: var(--wr-p2); background: var(--wr-tint-p2); }
+.wr-gate-b { display: grid; gap: 12px; min-width: 0; padding-top: 10px; }
+.wr-gate-t { margin: 0 !important; max-width: 60ch; font: 700 .98rem/1.45 var(--sans); color: var(--wr-ink); }
+.wr-gate-a { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.wr-gwhen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-top: 12px; border-top: 2px dotted var(--wr-rule); }
+.wr-gate.is-scheduled .wr-gwhen { border-top-color: var(--wr-coin-text); }
+.wr-gwhen label { font: 700 .88rem/1.2 var(--sans); }
+.wr-gwhen-f { display: flex; flex-wrap: wrap; gap: 8px; }
+.wr-gwhen .wr-input { width: auto; min-height: 36px; padding: 5px 8px; font: .9rem/1.2 var(--mono); }
+
+.wr-groups .wr-tsearch { margin-bottom: 10px; }
+.wr-gbulk {
+  position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 10px;
+  background: var(--wr-panel); border: 2px solid var(--wr-edge);
+}
+.wr-gall { display: inline-flex; align-items: center; gap: 6px; font: 700 .86rem/1.2 var(--sans); cursor: pointer; }
+.wr-gbulk-n { color: var(--wr-muted); font: .82rem/1.2 var(--mono); }
+.wr-gmove { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.wr-gmove label { font: 700 .86rem/1.2 var(--sans); }
+.wr-gbulk input[type="checkbox"], .wr-gstu input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--wr-p1); cursor: pointer; }
+.wr-groster { list-style: none; margin: 0; padding: 0; border: 2px solid var(--wr-rule); border-top: 0; }
+.wr-gstu {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(8em, auto); align-items: center; gap: 1px 12px; padding: 8px 10px;
+  border-bottom: 2px solid var(--wr-rule); cursor: pointer;
+}
+.wr-groster li:last-child .wr-gstu { border-bottom: 0; }
+.wr-gstu:hover { background: var(--wr-hover); }
+.wr-gstu.is-on { background: var(--wr-tint-p1); }
+.wr-gstu input { grid-row: 1 / span 2; }
+.wr-gstu-n { font: 700 .92rem/1.3 var(--sans); overflow-wrap: anywhere; }
+.wr-gstu .wr-who-e { grid-column: 2; font-size: .78rem; overflow-wrap: anywhere; }
+.wr-gstu-g { grid-column: 3; grid-row: 1 / span 2; justify-self: end; color: var(--wr-p1); font: 700 .8rem/1.3 var(--sans); text-align: right; }
+.wr-gnone { color: var(--wr-muted); font-weight: 400; }
+.wr-gempty { padding: 12px 10px; border: 2px solid var(--wr-rule); border-top: 0; }
+
+/* A student's record: their group */
+.wr-fgroup { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; }
+.wr-fgroup label { font: 700 .82rem/1.2 var(--sans); color: var(--wr-muted); }
+
+/* The student of a closed group: the sign, what it means, the way to study mode */
+.wr-closed {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px 30px; max-width: 760px; padding: 14px 26px 22px;
+  background: var(--wr-panel); border: 2px solid var(--wr-edge); box-shadow: 4px 4px 0 0 var(--wr-shadow);
+}
+.wr-closed .wr-sign { font-size: 2rem; padding: 14px 22px 16px; }
+.wr-closed-b { min-width: 0; padding-top: 12px; }
+.wr-closed-b p { max-width: 56ch; margin-top: 8px !important; font-size: .95rem; line-height: 1.55; }
+.wr-closed-h { margin: 0; font: 700 1.2rem/1.2 var(--wr-display); }
+.wr-closed-h:focus { outline: none; }
+.wr-closed-h:focus-visible { outline: 3px solid var(--wr-p1); outline-offset: 3px; }
+.wr-closed-g { padding: 1px 8px; background: var(--wr-tint-p2); border: 2px solid var(--wr-p2); font-weight: 700; }
+.wr-closing { max-width: 760px; }
+
+@media (max-width: 719px) {
+  .wr-ttabs.wr-sides.is-small { display: flex; }
+  .wr-gate, .wr-closed { grid-template-columns: minmax(0, 1fr); justify-items: start; padding: 8px 14px 14px; }
+  .wr-gate-b, .wr-closed-b { padding-top: 0; }
+  .wr-gmove { margin-left: 0; }
+  .wr-gstu { grid-template-columns: 18px minmax(0, 1fr); }
+  .wr-gstu-g { grid-column: 2; grid-row: auto; justify-self: start; text-align: left; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* The one moment of motion: the sign swings once when it turns (after Close now / Open now, and on the student's closed screen). */
+  .wr-sign.is-swing { transform-origin: 50% -24px; animation: wr-sign-swing .7s steps(6) 1; }
+}
+@keyframes wr-sign-swing { 0% { transform: rotate(-7deg); } 40% { transform: rotate(4deg); } 70% { transform: rotate(-2deg); } 100% { transform: rotate(0); } }

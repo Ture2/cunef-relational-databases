@@ -1723,7 +1723,12 @@ const GamePage = (() => {
   let lastRun = { id: null, sql: '' };   // the last Run of this question (Review sends it)
   let pendingSql = '';                // the answer waiting for the rescue choice
   let teacherRun = null;              // the mode of the teacher's test attempt on screen (route profesor)
-  const freshTeacher = () => ({ tab: 'students', list: null, attempts: null, detail: null, oral: null, oralFor: null, loading: false, filter: { role: 'all', kind: 'all' }, q: '', sel: null });
+  // Groups (§17): groups, the group on screen (gsel: an id or 'none'), its roster (gview, gq, the ticked accounts in
+  // gpick, the target of Move in gmove), the inline rename / delete, and the board's group filter (gfilter).
+  const freshTeacher = () => ({
+    tab: 'students', list: null, attempts: null, detail: null, oral: null, oralFor: null, loading: false, filter: { role: 'all', kind: 'all' }, q: '', sel: null,
+    groups: null, gturn: null, gsel: null, gview: null, gq: '', gpick: new Set(), gmove: null, gedit: null, gfilter: 'all', gbusy: false,
+  });
   let teacher = freshTeacher();
   let hist = { data: null, loading: false }; // My attempts (route historial): the last `my-stats`
   let clock = null;                   // { timer, last, saved, onBlur, onVis } while an attempt is on screen
@@ -1751,6 +1756,7 @@ const GamePage = (() => {
     auth: 'Your session has expired: sign in again.',
     domain: 'Only @cunef.edu accounts can play the competition.',
     limit: 'You have used today\'s attempts for this mode. Come back tomorrow.',
+    closed: 'The competition is closed for your group.',
     expired: 'Time is up: the attempt has ended.',
     state: 'The attempt changed meanwhile: it has been reloaded.',
     other: 'Something went wrong on the server. Try again in a moment.',
@@ -1769,6 +1775,7 @@ const GamePage = (() => {
         localStorage.setItem(STATUS_CACHE, JSON.stringify({
           email, name: st.who.name || '', role: st.who.role || '', day: `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`,
           daily: (st.limits && st.limits.daily) || daily(),
+          closed: !!(st.access && st.access.open === false), closesAt: (st.access && st.access.closesAt) || null,
           modes: PLAY_MODES.map((m) => { const x = (st.modes && st.modes[m]) || {}; return { m, kw: modeKw(m), left: Number(x.left) || 0, badge: !!x.badge }; }),
         }));
       }
@@ -1880,6 +1887,7 @@ const GamePage = (() => {
   /* After a failure: a lost session goes back to sign-in; anything else is said where the student is. */
   function onCompError(e, where = 'msg') {
     if (!(e instanceof CompError)) throw e;
+    if (e.code === 'closed' && side !== 'test') { compClosed(); return; }
     if (e.code === 'auth') { session = null; srv = null; }
     compMsg = errText(e);
     if (where === 'out' && view === 'run' && onPage()) {
@@ -1953,6 +1961,7 @@ const GamePage = (() => {
       if (e.code === 'auth') { session = null; srv = null; } else compMsg = errText(e);
     }
     if (routeMode() !== route) return;            // the student went elsewhere meanwhile
+    if (route.startsWith('comp/') && compReadyFor() && closedNow()) { compClosed(); return; }
     if (route.startsWith('comp/') && compReadyFor()) {
       const m = route.slice(5);
       const act = srv.modes[m] && srv.modes[m].active;
@@ -2184,6 +2193,67 @@ const GamePage = (() => {
       </svg>`;
   }
 
+  /* ---- A closed group (§17) ------------------------------------------------------------------------ */
+
+  /* The student's access from the last status: { open, group, closesAt }; a scheduled close counts from its time on
+     (the server's clock). Teachers and their tests are never closed out. */
+  const access = () => (srv && srv.access) || { open: true, group: null, closesAt: null };
+  function closedNow() {
+    if (!srv || isTeacher()) return false;
+    const a = access();
+    return a.open === false || (!!a.closesAt && Date.parse(a.closesAt) <= now());
+  }
+  /* The relative time of a moment ("in 2 days", "tomorrow", "in 3 hours"). */
+  function relTime(iso) {
+    const ms = Date.parse(iso) - now();
+    if (!Number.isFinite(ms) || typeof Intl === 'undefined' || !Intl.RelativeTimeFormat) return '';
+    const rtf = new Intl.RelativeTimeFormat(LANG === 'es' ? 'es' : 'en', { numeric: 'auto' });
+    const abs = Math.abs(ms);
+    if (abs < 3600000) return rtf.format(Math.round(ms / 60000), 'minute');
+    if (abs < 86400000 * 2) return rtf.format(Math.round(ms / 3600000), 'hour');
+    return rtf.format(Math.round(ms / 86400000), 'day');
+  }
+
+  /* The competition closed for the student's group (by the server's answer, or its scheduled time on the clock):
+     the attempt on screen stops, and the select screen shows the closed sign. */
+  async function compClosed() {
+    stopClock();
+    busy = false;
+    compMsg = '';
+    if (dialog) closeDialog(false);
+    // The server's fresh answer decides (the group may have opened again meanwhile); without one, the page trusts
+    // the refusal it just got.
+    let fresh = null;
+    try { fresh = await api('status'); } catch (e) { /* the sign shows from what is known */ }
+    if (fresh) srv = fresh;
+    else if (srv) { srv.access = { ...access(), open: false }; publish(srv); }
+    if (!onRoute()) return;
+    if (routeMode() !== '') history.replaceState(null, '', '#/game');
+    enter('study', null);
+    sideStore.save({ side: 'comp' });
+    view = 'select';
+    curRoute = '';
+    showPage();
+    const h = document.getElementById('wr-closed-h');
+    if (h) h.focus({ preventScroll: true });
+    if (closedNow()) announce(t('The competition is closed for your group.'));
+  }
+
+  function closedHtml() {
+    const a = access();
+    const at = a.closesAt && Date.parse(a.closesAt) <= now() ? a.closesAt : null;
+    const since = at ? t('Closed since {date}.', { date: fmtDate(at) }) : t('Your teacher has closed the competition for your group.');
+    return `<section class="wr-closed" aria-labelledby="wr-closed-h">
+        <p class="wr-sign is-closed is-swing" aria-hidden="true"><span class="wr-sign-w">${esc(t('Closed'))}</span></p>
+        <div class="wr-closed-b">
+          <h3 class="wr-closed-h" id="wr-closed-h" tabindex="-1">${esc(t('The competition is closed'))}</h3>
+          <p>${a.group ? `<span class="wr-closed-g">${esc(a.group.name)}</span> ` : ''}${esc(since)}</p>
+          <p>${esc(t('Your attempts and badges are saved. Study mode stays open: practise there as much as you like.'))}</p>
+          <p class="wr-id-a"><button type="button" class="wr-btn is-primary" data-action="game-side" data-value="study" data-fid="game-closed-study">${esc(t('Practise in study mode'))}</button></p>
+        </div>
+      </section>`;
+  }
+
   function compSelectHtml() {
     if (!configured()) return `<div class="wr-card wr-srv-off"><p>${esc(t('The competition is not set up yet.'))}</p></div>`;
     if (!session) return signInHtml();
@@ -2192,6 +2262,12 @@ const GamePage = (() => {
         <p class="wr-id-a"><button type="button" class="wr-btn is-primary" data-action="game-comp-retry" data-fid="game-comp-retry">${esc(t('Try again'))}</button></p></div>`;
     }
     if (!srv.who.name) return nameHtml();
+    const whoBar = `<div class="wr-who"><span class="wr-who-n">${esc(srv.who.name)}</span><span class="wr-who-e">${esc(srv.who.email)}</span>
+        <a class="wr-btn is-small" href="#/game/historial" data-fid="game-history">${esc(t('My attempts'))}</a>
+        <button type="button" class="wr-btn is-small" data-action="game-logout" data-fid="game-logout">${esc(t('Sign out'))}</button>`;
+    if (closedNow()) return `${whoBar}</div>${closedHtml()}`;
+    const soon = access().closesAt && !isTeacher()
+      ? `<p class="wr-msg is-warn wr-srv wr-closing" id="wr-closing">${esc(t('Your group can play until {date} ({rel}).', { date: fmtDate(access().closesAt), rel: relTime(access().closesAt) }))}</p>` : '';
     const tiles = PLAY_MODES.map((m) => {
       const x = srv.modes[m] || { badge: null, left: 0, active: null };
       const st = x.badge ? 'earned' : 'none';
@@ -2211,11 +2287,9 @@ const GamePage = (() => {
         : `<li class="wr-tile-li"><a class="wr-tile is-comp is-${m} is-${st}${x.active ? ' is-live' : ''}" href="#/game/comp/${m}" data-fid="game-comp-${m}">${inner}</a></li>`;
     }).join('');
     const got = PLAY_MODES.filter((m) => srv.modes[m] && srv.modes[m].badge).length;
-    return `<div class="wr-who"><span class="wr-who-n">${esc(srv.who.name)}</span><span class="wr-who-e">${esc(srv.who.email)}</span>
-        <a class="wr-btn is-small" href="#/game/historial" data-fid="game-history">${esc(t('My attempts'))}</a>
-        <button type="button" class="wr-btn is-small" data-action="game-logout" data-fid="game-logout">${esc(t('Sign out'))}</button>
+    return `${whoBar}
         <span class="wr-who-badges">${esc(t('{n} of 5 badges', { n: got }))}</span></div>
-      ${compMsg ? `<p class="wr-msg is-err wr-srv">${esc(compMsg)}</p>` : ''}
+      ${compMsg ? `<p class="wr-msg is-err wr-srv">${esc(compMsg)}</p>` : ''}${soon}
       <ul class="wr-modes is-comp" id="wr-modes" aria-labelledby="wr-modes-h">${tiles}</ul>`;
   }
 
@@ -2237,6 +2311,7 @@ const GamePage = (() => {
       t('The database is drawn at random: one of five.'),
       t('Reach the million for the badge. No solutions are shown at the end.'),
     ];
+    if (side === 'comp' && access().closesAt) rules.push(t('Your group can play until {date}: an attempt still running then stops.', { date: fmtDate(access().closesAt) }));
     const can = side === 'test' || left > 0;
     return `<section class="wr-game is-chooser is-comp" data-mode="${mode}" data-side="${side}" data-view="start" data-route="${esc(curRoute)}" aria-labelledby="wr-h">
         <header class="wr-hud" id="wr-hud">${hudHtml()}</header>
@@ -2346,6 +2421,10 @@ const GamePage = (() => {
     if (clock) clock.last = t0;
     const el = document.getElementById('wr-clock');
     if (el) { el.classList.toggle('is-low', clockLow()); const tx = document.getElementById('wr-clock-t'); if (tx) tx.textContent = clockText(); }
+    if (side === 'comp' && clock && !clock.ending && closedNow()) {
+      clock.ending = true;
+      return compClosed();
+    }
     if (playing() && !busy && clock && !clock.ending && now() > Date.parse(att.deadline)) {
       clock.ending = true;                         // the server ends it; the page asks once
       return reloadCurrent();
@@ -2667,12 +2746,11 @@ const GamePage = (() => {
     else if (!isTeacher()) body = `<div class="wr-card wr-srv-off"><p>${esc(t('This area is for teachers.'))}</p></div>`;
     else {
       const testing = teacher.tab === 'test';
-      const toggle = testing
-        ? `<button type="button" class="wr-btn is-small" data-action="game-teacher-tab" data-value="students" data-fid="game-teacher-tab-students">${esc(t('Back to the panel'))}</button>`
-        : `<button type="button" class="wr-btn is-small" data-action="game-teacher-tab" data-value="test" data-fid="game-teacher-tab-test">${esc(t('Try a mode'))}</button>`;
+      const tab = (v, label) => `<button type="button" class="wr-side-btn" data-action="game-teacher-tab" data-value="${v}" data-fid="game-teacher-tab-${v}" aria-pressed="${teacher.tab === v}">${esc(label)}</button>`;
+      const closedN = (teacher.groups || []).filter((g) => groupState(g) === 'closed').length;
       body = `<div class="wr-tbar">
           <p class="wr-tbar-who"><span class="wr-who-n">${esc(srv.who.name || '')}</span><span class="wr-who-e">${esc(srv.who.email)}</span></p>
-          <div class="wr-tbar-acts">${toggle}
+          <div class="wr-tbar-acts">
             ${testing ? '' : `<details class="wr-menu" id="wr-export"><summary class="wr-btn is-small" data-fid="game-teacher-export">${esc(t('Export'))}</summary>
               <div class="wr-menu-list">
                 <button type="button" class="wr-menu-item" data-action="game-teacher-csv" data-value="summary" data-fid="game-teacher-csv">${esc(t('Summary per account (CSV)'))}<span>${esc(t('Badges, attempts and best rung per mode'))}</span></button>
@@ -2682,8 +2760,9 @@ const GamePage = (() => {
             <button type="button" class="wr-btn is-small" data-action="game-logout" data-fid="game-logout">${esc(t('Sign out'))}</button>
           </div>
         </div>
+        <div class="wr-sides is-small wr-ttabs" role="group" aria-label="${esc(t('Teacher mode'))}">${tab('students', t('Students'))}${tab('groups', closedN ? t('Groups ({n} closed)', { n: closedN }) : t('Groups'))}${tab('test', t('Try a mode'))}</div>
         ${compMsg ? `<p class="wr-msg is-err wr-srv">${esc(compMsg)}</p>` : ''}
-        <div class="wr-tpanel" id="wr-tpanel">${testing ? testPanelHtml() : boardHtml()}</div>`;
+        <div class="wr-tpanel" id="wr-tpanel">${testing ? testPanelHtml() : teacher.tab === 'groups' ? groupsHtml() : boardHtml()}</div>`;
     }
     return `<section class="wr-game is-chooser is-teacher" data-mode="" data-view="teacher" data-route="profesor" aria-labelledby="wr-h">
         <header class="wr-hud" id="wr-hud">${hudHtml()}</header>
@@ -2703,6 +2782,7 @@ const GamePage = (() => {
     const all = teacher.list || [];
     return [...all.filter((s) => s.role !== 'teacher'), ...all.filter((s) => s.role === 'teacher')]
       .filter((s) => f.role === 'all' || (f.role === 'teacher' ? s.role === 'teacher' : s.role !== 'teacher'))
+      .filter((s) => teacher.gfilter === 'all' || (teacher.gfilter === 'none' ? !s.group_id : s.group_id === teacher.gfilter))
       .filter((s) => !q || `${s.name || ''} ${s.email}`.toLowerCase().includes(q));
   }
   /* The account on the right: the chosen one while it passes the role filter, otherwise the first listed. */
@@ -2726,6 +2806,8 @@ const GamePage = (() => {
           <label class="sr-only" for="wr-tsearch">${esc(t('Search by name or email'))}</label>
           <input id="wr-tsearch" class="wr-input wr-tsearch" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(t('Search by name or email'))}" value="${esc(teacher.q)}">
           <div class="wr-sides is-small" role="group" aria-label="${esc(t('Who'))}">${seg('all', t('Everyone'))}${seg('student', t('Students'))}${seg('teacher', t('Teachers'))}</div>
+          ${(teacher.groups || []).length ? `<label class="sr-only" for="wr-tgroup">${esc(t('Group'))}</label>
+          <select id="wr-tgroup" class="wr-input wr-select-in">${groupOptions(teacher.gfilter, { all: t('All groups') })}</select>` : ''}
           <ul class="wr-plist" id="wr-plist">${peopleListHtml(people, sel)}</ul>
         </aside>
         <div class="wr-ficha" id="wr-ficha">${sel ? fichaHtml(sel) : `<p class="wr-tag">${esc((teacher.list || []).length ? t('No account matches.') : t('No students yet.'))}</p>`}</div>
@@ -2740,6 +2822,7 @@ const GamePage = (() => {
       return `<li><button type="button" class="wr-person${s.all_five ? ' is-five' : ''}" data-action="game-teacher-person" data-value="${esc(s.user_id)}" data-fid="game-tp-${esc(s.user_id)}"${on ? ' aria-current="true"' : ''}>
           <span class="wr-person-n">${esc(s.name || '—')}${s.role === 'teacher' ? ` <span class="wr-dtag">${esc(t('Teacher'))}</span>` : ''}</span>
           <span class="wr-who-e">${esc(s.email)}</span>
+          ${s.role !== 'teacher' && groupById(s.group_id) ? `<span class="wr-pgroup">${esc(groupById(s.group_id).name)}</span>` : ''}
           <span class="wr-pdots" role="img" aria-label="${esc(t('{n} of 5 badges', { n }))}">${PLAY_MODES.map((m) => `<i class="wr-pdot is-${m}${s.badges[m] ? ' is-on' : ''}" title="${esc(modeKw(m))}"></i>`).join('')}</span>
         </button></li>`;
     }).join('');
@@ -2763,7 +2846,10 @@ const GamePage = (() => {
     const oral = teacher.oral && teacher.oralFor === s.user_id ? oralHtml() : '';
     return `<header class="wr-fhead">
           <div class="wr-fwho"><h3 class="wr-fname" id="wr-fh" tabindex="-1">${esc(s.name || s.email)}</h3>${s.role === 'teacher' ? `<span class="wr-dtag">${esc(t('Teacher'))}</span>` : ''}
-            <span class="wr-who-e">${esc(s.email)}</span></div>
+            <span class="wr-who-e">${esc(s.email)}</span>
+            ${s.role !== 'teacher' ? `<span class="wr-fgroup"><label for="wr-fgroup">${esc(t('Group'))}</label>
+              <select id="wr-fgroup" class="wr-input wr-select-in" data-user="${esc(s.user_id)}"${teacher.gbusy ? ' disabled' : ''}>${groupOptions(s.group_id || 'none')}</select>
+              ${groupStateChip(groupById(s.group_id))}</span>` : ''}</div>
           ${n ? `<button type="button" class="wr-btn is-small" data-action="game-teacher-oral" data-value="${esc(s.user_id)}" data-fid="game-oral-${esc(s.user_id)}">${esc(t('Pick 2 at random'))}</button>` : ''}
         </header>
         <div class="wr-fbadges-row"><ul class="wr-fbadges" aria-label="${esc(t('{n} of 5 badges', { n }))}">${badges}</ul>
@@ -2841,7 +2927,7 @@ const GamePage = (() => {
   /* Loads the accounts and every attempt (t-list). */
   async function teacherLoad() {
     teacher.loading = true;
-    try { const r = await api('t-list'); teacher.list = r.students || []; teacher.attempts = r.attempts || []; compMsg = ''; } catch (e) { teacher.loading = false; onCompError(e); return; }
+    try { const r = await api('t-list'); teacher.list = r.students || []; teacher.attempts = r.attempts || []; teacher.groups = r.groups || []; compMsg = ''; } catch (e) { teacher.loading = false; onCompError(e); return; }
     teacher.loading = false;
     if (view === 'teacher' && onPage()) showPage();
   }
@@ -2902,6 +2988,299 @@ const GamePage = (() => {
       downloadText(`query-for-a-million-${k === 'answers' ? 'answers' : 'summary'}-${day}.csv`, r.csv || '', 'text/csv');
       announce(t('CSV downloaded.'));
     } catch (e) { onCompError(e); }
+  }
+
+  /* ---- Groups (§17): create, open and close (now or at a set time), put students in them --------------------
+     The Groups tab: the groups on the left (each with its state: Open, Closes <date>, Closed) and No group; the
+     chosen group on the right: its sign with Close now / Open now and the scheduled close, then its roster, where
+     the teacher ticks accounts and moves them to a group (or to no group). */
+
+  const groupById = (id) => (id && (teacher.groups || []).find((g) => g.id === id)) || null;
+  /* 'open', 'scheduled' (a close time ahead) or 'closed' (its time has passed), on the server's clock. */
+  function groupState(g) {
+    if (!g || !g.closes_at) return 'open';
+    return Date.parse(g.closes_at) <= now() ? 'closed' : 'scheduled';
+  }
+  function groupStateText(g) {
+    const st = groupState(g);
+    if (st === 'closed') return t('Closed');
+    if (st === 'scheduled') return t('Closes {date}', { date: fmtDay(g.closes_at) });
+    return loc(['Open', 'Abierto']);
+  }
+  const groupStateChip = (g) => (g ? `<span class="wr-gchip is-${groupState(g)}">${esc(groupStateText(g))}</span>` : '');
+  /* <option>s: an optional first entry (all), then No group, then every group by name. */
+  function groupOptions(value, { all = null } = {}) {
+    const opt = (v, label) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(label)}</option>`;
+    return `${all ? opt('all', all) : ''}${opt('none', t('No group'))}${(teacher.groups || []).map((g) => opt(g.id, g.name)).join('')}`;
+  }
+  const nStudents = (n) => (n === 1 ? t('1 student') : t('{n} students', { n }));
+  const studentsOf = () => (teacher.list || []).filter((s) => s.role !== 'teacher');
+  /* The group on screen: the chosen one while it exists, else the first group, else No group. */
+  function groupSel() {
+    const gs = teacher.groups || [];
+    if (teacher.gsel === 'none') return 'none';
+    return groupById(teacher.gsel) || gs[0] || 'none';
+  }
+  /* The roster's view: who is in this group, who is in no group, or everyone; an empty group starts on No group. */
+  function rosterView(sel) {
+    if (teacher.gview && !(sel === 'none' && teacher.gview === 'none')) return teacher.gview;
+    if (sel === 'none') return 'here';
+    return studentsOf().some((s) => s.group_id === sel.id) ? 'here' : 'none';
+  }
+  function rosterOf(sel) {
+    const v = rosterView(sel);
+    const here = sel === 'none' ? null : sel.id;
+    const q = teacher.gq.trim().toLowerCase();
+    return studentsOf()
+      .filter((s) => v === 'all' || (v === 'none' ? !s.group_id : (s.group_id || null) === here))
+      .filter((s) => !q || `${s.name || ''} ${s.email}`.toLowerCase().includes(q));
+  }
+  /* Where Move sends the ticked accounts: the chosen target, else this group (or No group when the roster already
+     shows this group's members). */
+  function moveTarget(sel) {
+    if (teacher.gmove && (teacher.gmove === 'none' || groupById(teacher.gmove))) return teacher.gmove;
+    if (sel === 'none') return (teacher.groups || [])[0] ? teacher.groups[0].id : 'none';
+    return rosterView(sel) === 'here' ? 'none' : sel.id;
+  }
+  /* The datetime-local value of an ISO time, in the teacher's time zone. */
+  function localInput(iso) {
+    const d = new Date(iso);
+    if (!Number.isFinite(d.getTime())) return '';
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function groupsHtml() {
+    if (teacher.loading && !teacher.list) return `<p class="wr-load-msg" role="status">${esc(t('Loading…'))}</p>`;
+    const gs = teacher.groups || [];
+    const sel = groupSel();
+    teacher.gsel = sel === 'none' ? 'none' : sel.id;
+    const none = studentsOf().filter((s) => !s.group_id).length;
+    const item = (id, name, meta, chip, on) => `<li><button type="button" class="wr-person wr-gitem" data-action="game-group-pick" data-value="${esc(id)}" data-fid="game-group-${esc(id)}"${on ? ' aria-current="true"' : ''}>
+          <span class="wr-person-n">${esc(name)}</span><span class="wr-gmeta">${esc(meta)}</span>${chip}</button></li>`;
+    return `<div class="wr-board wr-groups">
+        <aside class="wr-people" aria-label="${esc(t('Groups'))}">
+          <div class="wr-gnew">
+            <label class="sr-only" for="wr-gnew">${esc(t('New group name'))}</label>
+            <input id="wr-gnew" class="wr-input" type="text" maxlength="60" autocomplete="off" placeholder="${esc(t('e.g. 2026-27 Group A'))}">
+            <button type="button" class="wr-btn is-small" data-action="game-group-create" data-fid="game-group-create">${esc(t('Create'))}</button>
+          </div>
+          <ul class="wr-plist" id="wr-glist">
+            ${gs.map((g) => item(g.id, g.name, nStudents(g.members), groupStateChip(g), sel !== 'none' && sel.id === g.id)).join('')}
+            ${item('none', t('No group'), nStudents(none), `<span class="wr-gchip is-free">${esc(t('Always open'))}</span>`, sel === 'none')}
+          </ul>
+        </aside>
+        <div class="wr-ficha wr-gpanel" id="wr-gpanel">${groupPanelHtml(sel)}</div>
+      </div>`;
+  }
+
+  function groupPanelHtml(sel) {
+    const gs = teacher.groups || [];
+    if (sel === 'none') {
+      return `<header class="wr-fhead"><div class="wr-fwho"><h3 class="wr-fname" id="wr-gh" tabindex="-1">${esc(t('No group'))}</h3></div></header>
+        <p class="wr-gnote">${esc(gs.length
+    ? t('Students in no group can always play. Put them in a group to open or close the competition for them.')
+    : t('Create a group on the left (a year or a class), then put students in it to open or close the competition for them.'))}</p>
+        ${rosterHtml(sel)}`;
+    }
+    const g = sel;
+    const st = groupState(g);
+    const edit = teacher.gedit && teacher.gedit.id === g.id ? teacher.gedit.kind : null;
+    const head = edit === 'rename'
+      ? `<div class="wr-gedit"><label class="sr-only" for="wr-gname">${esc(t('Group name'))}</label>
+          <input id="wr-gname" class="wr-input" type="text" maxlength="60" autocomplete="off" value="${esc(g.name)}">
+          <button type="button" class="wr-btn is-small is-primary" data-action="game-group-rename-save" data-fid="game-group-rename-save">${esc(t('Save'))}</button>
+          <button type="button" class="wr-btn is-small" data-action="game-group-edit-cancel" data-fid="game-group-edit-cancel">${esc(t('Cancel'))}</button></div>`
+      : `<div class="wr-fwho"><h3 class="wr-fname" id="wr-gh" tabindex="-1">${esc(g.name)}</h3><span class="wr-who-e">${esc(nStudents(g.members))}</span></div>
+        <div class="wr-gacts">
+          <button type="button" class="wr-btn is-small" data-action="game-group-rename" data-fid="game-group-rename">${esc(t('Rename'))}</button>
+          <button type="button" class="wr-btn is-small" data-action="game-group-delete" data-fid="game-group-delete">${esc(loc(['Delete', 'Borrar']))}</button></div>`;
+    const confirm = edit === 'delete'
+      ? `<div class="wr-msg is-err wr-gconfirm" role="alert"><p>${esc(t('Delete {name}? Its {n} students stay, in no group, and can play.', { name: g.name, n: g.members }))}</p>
+          <p class="wr-id-a"><button type="button" class="wr-btn is-small is-primary" data-action="game-group-delete-yes" data-fid="game-group-delete-yes">${esc(t('Delete the group'))}</button>
+          <button type="button" class="wr-btn is-small" data-action="game-group-edit-cancel" data-fid="game-group-edit-cancel">${esc(t('Cancel'))}</button></p></div>` : '';
+    const line = st === 'closed'
+      ? t('Its students cannot play since {date}. They can still sign in and see their attempts.', { date: fmtDate(g.closes_at) })
+      : st === 'scheduled'
+        ? t('Its students can play until {date} ({rel}).', { date: fmtDate(g.closes_at), rel: relTime(g.closes_at) })
+        : t('Its students can play.');
+    const dis = teacher.gbusy ? ' disabled' : '';
+    const swing = teacher.gturn === g.id;
+    teacher.gturn = null;
+    const min = localInput(new Date(now() + 60000).toISOString());
+    const acts = st === 'closed'
+      ? `<button type="button" class="wr-btn is-primary" data-action="game-group-open" data-fid="game-group-open"${dis}>${esc(t('Open now'))}</button>`
+      : `<button type="button" class="wr-btn is-primary" data-action="game-group-close" data-fid="game-group-close"${dis}>${esc(t('Close now'))}</button>
+        ${st === 'scheduled' ? `<button type="button" class="wr-btn is-small" data-action="game-group-unschedule" data-fid="game-group-unschedule"${dis}>${esc(t('Cancel the scheduled close'))}</button>` : ''}`;
+    const when = st === 'closed' ? '' : `<div class="wr-gwhen">
+          <label for="wr-gwhen">${esc(t('Close automatically on'))}</label>
+          <span class="wr-gwhen-f"><input id="wr-gwhen" class="wr-input" type="datetime-local" min="${esc(min)}" value="${esc(st === 'scheduled' ? localInput(g.closes_at) : '')}">
+          <button type="button" class="wr-btn is-small" data-action="game-group-schedule" data-fid="game-group-schedule"${dis}>${esc(st === 'scheduled' ? t('Change the time') : t('Schedule'))}</button></span>
+        </div>`;
+    return `<header class="wr-fhead">${head}</header>
+        ${confirm}
+        <section class="wr-gate is-${st}" aria-labelledby="wr-gate-t">
+          <p class="wr-sign is-${st === 'closed' ? 'closed' : 'open'}${swing ? ' is-swing' : ''}" aria-hidden="true"><span class="wr-sign-w">${esc(st === 'closed' ? t('Closed') : loc(['Open', 'Abierto']))}</span></p>
+          <div class="wr-gate-b">
+            <p class="wr-gate-t" id="wr-gate-t">${esc(line)}</p>
+            <div class="wr-gate-a">${acts}</div>
+            ${when}
+          </div>
+        </section>
+        ${rosterHtml(sel)}`;
+  }
+
+  function rosterHtml(sel) {
+    const v = rosterView(sel);
+    const here = sel === 'none' ? null : sel.id;
+    const all = studentsOf();
+    const n = { here: all.filter((s) => (s.group_id || null) === here).length, none: all.filter((s) => !s.group_id).length, all: all.length };
+    const seg = (k, label) => `<button type="button" class="wr-side-btn" data-action="game-group-view" data-value="${k}" data-fid="game-gview-${k}" aria-pressed="${v === k}">${esc(label)}</button>`;
+    const segs = sel === 'none'
+      ? `${seg('here', t('No group ({n})', { n: n.here }))}${seg('all', t('Everyone ({n})', { n: n.all }))}`
+      : `${seg('here', t('In this group ({n})', { n: n.here }))}${seg('none', t('No group ({n})', { n: n.none }))}${seg('all', t('Everyone ({n})', { n: n.all }))}`;
+    return `<div class="wr-fatt-h"><h4 class="wr-fatt-t">${esc(t('Students'))}</h4>
+          <div class="wr-sides is-small" role="group" aria-label="${esc(t('Show'))}">${segs}</div></div>
+        <label class="sr-only" for="wr-gsearch">${esc(t('Search by name or email'))}</label>
+        <input id="wr-gsearch" class="wr-input wr-tsearch" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(t('Search by name or email'))}" value="${esc(teacher.gq)}">
+        <div id="wr-groster-box">${rosterBodyHtml(sel)}</div>`;
+  }
+
+  /* The ticked accounts that are on screen (a tick hidden by the search or the view moves no one). */
+  const pickedIn = (list) => list.filter((s) => teacher.gpick.has(s.user_id));
+
+  function rosterBodyHtml(sel) {
+    const list = rosterOf(sel);
+    const picked = pickedIn(list);
+    const target = moveTarget(sel);
+    const tname = target === 'none' ? t('No group') : (groupById(target) || { name: '' }).name;
+    const allOn = list.length > 0 && picked.length === list.length;
+    const rows = list.map((s) => {
+      const g = groupById(s.group_id);
+      const on = teacher.gpick.has(s.user_id);
+      return `<li><label class="wr-gstu${on ? ' is-on' : ''}">
+          <input type="checkbox" class="wr-gtick" value="${esc(s.user_id)}"${on ? ' checked' : ''}>
+          <span class="wr-gstu-n">${esc(s.name || '—')}</span>
+          <span class="wr-who-e">${esc(s.email)}</span>
+          <span class="wr-gstu-g">${g ? esc(g.name) : `<span class="wr-gnone">${esc(t('No group'))}</span>`}</span>
+        </label></li>`;
+    }).join('');
+    return `<div class="wr-gbulk" id="wr-gbulk">
+          <label class="wr-gall"><input type="checkbox" id="wr-gall"${allOn ? ' checked' : ''}${list.length ? '' : ' disabled'}> ${esc(t('Select all shown'))}</label>
+          <span class="wr-gbulk-n" aria-live="polite">${esc(t('{n} selected', { n: picked.length }))}</span>
+          <span class="wr-gmove">
+            <label for="wr-gmove">${esc(t('Move to'))}</label>
+            <select id="wr-gmove" class="wr-input wr-select-in">${groupOptions(target)}</select>
+            <button type="button" class="wr-btn is-small is-primary" data-action="game-group-move" data-fid="game-group-move"${picked.length && !teacher.gbusy ? '' : ' disabled'}>${esc(picked.length ? t('Move {n} to {group}', { n: picked.length, group: tname }) : t('Move'))}</button>
+          </span>
+        </div>
+        ${list.length ? `<ul class="wr-groster" id="wr-groster">${rows}</ul>` : `<p class="wr-tag wr-gempty">${esc(rosterEmpty(sel))}</p>`}`;
+  }
+  function rosterEmpty(sel) {
+    if (!studentsOf().length) return t('No students yet.');
+    if (teacher.gq.trim()) return t('No account matches.');
+    return rosterView(sel) === 'here' && sel !== 'none' ? t('No students in this group yet: show No group and tick the ones to add.') : t('No account matches.');
+  }
+  /* The roster again (ticks, search, Move target) without re-drawing the page: the focus stays where it was. */
+  function rosterRefresh() {
+    const box = document.getElementById('wr-groster-box');
+    if (!box) return;
+    const ae = document.activeElement;
+    const keep = ae && box.contains(ae) ? (ae.id ? `#${ae.id}` : ae.classList.contains('wr-gtick') ? `.wr-gtick[value="${ae.value}"]` : null) : null;
+    box.innerHTML = rosterBodyHtml(groupSel());
+    const all = document.getElementById('wr-gall');
+    if (all) { const list = rosterOf(groupSel()); const k = pickedIn(list).length; all.indeterminate = k > 0 && k < list.length; }
+    if (keep) { const el = box.querySelector(keep); if (el) el.focus({ preventScroll: true }); }
+  }
+
+  /* One group call: the server answers with every group; the panel follows. */
+  async function groupCall(op, body, after) {
+    if (teacher.gbusy) return null;
+    teacher.gbusy = true;
+    let r;
+    try { r = await api(op, body); } catch (e) {
+      teacher.gbusy = false;
+      // The server's 'state' here is a name already taken (create, rename): said in the page's words.
+      if (e instanceof CompError && e.code === 'state') { compMsg = t('A group with that name already exists.'); showPage(); announce(compMsg); return null; }
+      onCompError(e);
+      return null;
+    }
+    teacher.gbusy = false;
+    compMsg = '';
+    if (r.groups) teacher.groups = r.groups;
+    if (after) after(r);
+    if (view === 'teacher' && onPage()) showPage();
+    return r;
+  }
+  async function groupCreate() {
+    const el = document.getElementById('wr-gnew');
+    const name = el ? el.value.replace(/\s+/g, ' ').trim() : '';
+    if (!name) { if (el) el.focus(); announce(t('Type a name for the group.')); return; }
+    const r = await groupCall('t-group-create', { name }, (x) => { teacher.gsel = x.id; teacher.gview = null; teacher.gmove = null; teacher.gpick.clear(); teacher.gedit = null; teacher.gq = ''; });
+    if (r) { focusFid(`game-group-${r.id}`); announce(t('Group {name} created.', { name })); }
+  }
+  async function groupGate(kind) {
+    const g = groupSel();
+    if (g === 'none') return;
+    let closesAt;
+    if (kind === 'close') closesAt = 'now';
+    else if (kind === 'open' || kind === 'unschedule') closesAt = null;
+    else {
+      const el = document.getElementById('wr-gwhen');
+      const d = el && el.value ? new Date(el.value) : null;
+      if (!d || !Number.isFinite(d.getTime())) { compMsg = t('Choose the date and time when the group closes.'); showPage(); focusField('wr-gwhen'); return; }
+      if (d.getTime() <= now()) { compMsg = t('Choose a time in the future, or close the group now.'); showPage(); focusField('wr-gwhen'); return; }
+      closesAt = d.toISOString();
+    }
+    const was = groupState(g);
+    const r = await groupCall('t-group-update', { id: g.id, closesAt }, (x) => {
+      const ng0 = (x.groups || []).find((y) => y.id === g.id);
+      if (ng0 && (groupState(ng0) === 'closed') !== (was === 'closed')) teacher.gturn = g.id;
+    });
+    if (!r) return;
+    const ng = groupById(g.id);
+    const said = kind === 'close' ? t('{name} is closed: its students cannot play.', { name: g.name })
+      : kind === 'open' ? t('{name} is open: its students can play.', { name: g.name })
+        : kind === 'unschedule' ? t('The scheduled close of {name} is cancelled.', { name: g.name })
+          : t('{name} closes on {date}.', { name: g.name, date: fmtDate(ng ? ng.closes_at : closesAt) });
+    focusFid(groupState(ng) === 'closed' ? 'game-group-open' : 'game-group-close');
+    announce(said);
+  }
+  async function groupRename() {
+    const g = groupSel();
+    const el = document.getElementById('wr-gname');
+    const name = el ? el.value.replace(/\s+/g, ' ').trim() : '';
+    if (g === 'none' || !name) return;
+    const r = await groupCall('t-group-update', { id: g.id, name }, () => { teacher.gedit = null; });
+    if (r) { const h = document.getElementById('wr-gh'); if (h) h.focus(); announce(t('Group renamed to {name}.', { name })); }
+  }
+  async function groupDelete() {
+    const g = groupSel();
+    if (g === 'none') return;
+    const r = await groupCall('t-group-delete', { id: g.id }, () => {
+      (teacher.list || []).forEach((s) => { if (s.group_id === g.id) s.group_id = null; });
+      teacher.gsel = null; teacher.gview = null; teacher.gmove = null; teacher.gedit = null; teacher.gpick.clear();
+      if (teacher.gfilter === g.id) teacher.gfilter = 'all';
+    });
+    if (r) { const h = document.getElementById('wr-gh'); if (h) h.focus(); announce(t('Group {name} deleted.', { name: g.name })); }
+  }
+  /* Moves accounts to a group (or to no group); the list follows the server's answer. */
+  function groupAssign(userIds, target) {
+    const groupId = target === 'none' ? null : target;
+    return groupCall('t-group-assign', { groupId, userIds }, (x) => {
+      const moved = new Set(x.moved || []);
+      (teacher.list || []).forEach((s) => { if (moved.has(s.user_id)) s.group_id = groupId; });
+      moved.forEach((id) => teacher.gpick.delete(id));
+    });
+  }
+  async function groupMove() {
+    const sel = groupSel();
+    const ids = pickedIn(rosterOf(sel)).map((s) => s.user_id);
+    if (!ids.length) return;
+    const target = moveTarget(sel);
+    const name = target === 'none' ? t('No group') : (groupById(target) || { name: '' }).name;
+    const r = await groupAssign(ids, target);
+    if (r) { focusFid('game-group-move'); announce(t('{n} moved to {group}.', { n: (r.moved || []).length, group: name })); }
   }
 
   /* Test: a server attempt of any mode, marked test (never a badge), with jump and force. */
@@ -3005,11 +3384,37 @@ const GamePage = (() => {
       case 'game-comp-again': startScreen(); break;
       case 'game-print': window.print(); break;
       case 'game-teacher-tab':
-        teacher.tab = el.dataset.value === 'test' ? 'test' : 'students';
+        teacher.tab = ['test', 'groups'].includes(el.dataset.value) ? el.dataset.value : 'students';
+        teacher.gedit = null;
         showPage();
-        focusFid(teacher.tab === 'test' ? 'game-teacher-tab-students' : 'game-teacher-tab-test');
-        if (teacher.tab === 'students' && !teacher.list) return teacherLoad();
+        focusFid(`game-teacher-tab-${teacher.tab}`);
+        if (teacher.tab !== 'test' && !teacher.list) return teacherLoad();
         break;
+      case 'game-group-create': return groupCreate();
+      case 'game-group-pick': {
+        const id = el.dataset.value;
+        if (teacher.gsel !== id) { teacher.gsel = id; teacher.gview = null; teacher.gmove = null; teacher.gedit = null; teacher.gq = ''; teacher.gpick.clear(); }
+        compMsg = '';
+        showPage();
+        const h = document.getElementById('wr-gh');
+        if (h) { if (window.matchMedia('(max-width: 899px)').matches) reveal(h); else h.focus({ preventScroll: true }); }
+        break;
+      }
+      case 'game-group-close': return groupGate('close');
+      case 'game-group-open': return groupGate('open');
+      case 'game-group-schedule': return groupGate('schedule');
+      case 'game-group-unschedule': return groupGate('unschedule');
+      case 'game-group-rename': { const g = groupSel(); if (g !== 'none') { teacher.gedit = { id: g.id, kind: 'rename' }; showPage(); focusField('wr-gname'); } break; }
+      case 'game-group-rename-save': return groupRename();
+      case 'game-group-delete': { const g = groupSel(); if (g !== 'none') { teacher.gedit = { id: g.id, kind: 'delete' }; showPage(); focusFid('game-group-edit-cancel'); } break; }
+      case 'game-group-delete-yes': return groupDelete();
+      case 'game-group-edit-cancel': teacher.gedit = null; showPage(); focusFid('game-group-rename'); break;
+      case 'game-group-view':
+        if (['here', 'none', 'all'].includes(el.dataset.value)) { teacher.gview = el.dataset.value; teacher.gmove = null; }
+        showPage();
+        focusFid(`game-gview-${teacher.gview}`);
+        break;
+      case 'game-group-move': return groupMove();
       case 'game-teacher-refresh': teacher.list = null; teacher.attempts = null; teacher.detail = null; teacher.oral = null; return teacherLoad();
       case 'game-teacher-attempt': return teacherAttempt(el.dataset.value);
       case 'game-teacher-oral': return teacherOral(el.dataset.value);
@@ -3064,6 +3469,31 @@ const GamePage = (() => {
   function onInput(e) {
     if (e.target.id === 'wr-sql') { consoleText = e.target.value; saveDraft(); }
     else if (e.target.id === 'wr-tsearch') teacherSearch(e.target.value);
+    else if (e.target.id === 'wr-gsearch') { teacher.gq = String(e.target.value || '').slice(0, 80); rosterRefresh(); }
+  }
+
+  /* Ticks and selects of teacher mode (groups, §17). */
+  function onChange(e) {
+    const el = e.target;
+    if (view !== 'teacher') return;
+    if (el.classList.contains('wr-gtick')) { if (el.checked) teacher.gpick.add(el.value); else teacher.gpick.delete(el.value); rosterRefresh(); return; }
+    if (el.id === 'wr-gall') { rosterOf(groupSel()).forEach((s) => { if (el.checked) teacher.gpick.add(s.user_id); else teacher.gpick.delete(s.user_id); }); rosterRefresh(); return; }
+    if (el.id === 'wr-gmove') { teacher.gmove = el.value; rosterRefresh(); return; }
+    if (el.id === 'wr-tgroup') {
+      teacher.gfilter = el.value === 'all' || el.value === 'none' || groupById(el.value) ? el.value : 'all';
+      const ul = document.getElementById('wr-plist');
+      if (ul) ul.innerHTML = peopleListHtml(peopleOf(), (teacher.list || []).find((s) => s.user_id === teacher.sel) || null);
+      return;
+    }
+    if (el.id === 'wr-fgroup') {
+      const uid = el.dataset.user;
+      const target = el.value;
+      const g = target === 'none' ? null : groupById(target);
+      guard(async () => {
+        const r = await groupAssign([uid], target);
+        if (r) { focusField('wr-fgroup'); announce(t('Moved to {group}.', { group: g ? g.name : t('No group') })); }
+      });
+    }
   }
 
   function onKeydown(e) {
@@ -3072,6 +3502,7 @@ const GamePage = (() => {
     if (view === 'teacher' && e.key === 'Escape' && !dialog) {
       const menu = document.getElementById('wr-export');
       if (menu && menu.open) { e.preventDefault(); menu.open = false; focusFid('game-teacher-export'); return; }
+      if (teacher.gedit) { e.preventDefault(); teacher.gedit = null; showPage(); focusFid('game-group-rename'); return; }
       if (teacher.detail) { e.preventDefault(); teacherClose(); return; }
       if (teacher.oral) { e.preventDefault(); teacherOralClose(); return; }
     }
@@ -3079,6 +3510,9 @@ const GamePage = (() => {
     if (e.key === 'Enter' && e.target.id === 'wr-login-email') { e.preventDefault(); if (!busy) guard(loginSend); return; }
     if (e.key === 'Enter' && e.target.id === 'wr-login-code') { e.preventDefault(); if (!busy) guard(loginVerify); return; }
     if (e.key === 'Enter' && e.target.id === 'wr-name') { e.preventDefault(); if (!busy) guard(saveName); return; }
+    if (e.key === 'Enter' && e.target.id === 'wr-gnew') { e.preventDefault(); guard(groupCreate); return; }
+    if (e.key === 'Enter' && e.target.id === 'wr-gname') { e.preventDefault(); guard(groupRename); return; }
+    if (e.key === 'Enter' && e.target.id === 'wr-gwhen') { e.preventDefault(); guard(() => groupGate('schedule')); return; }
     if (dialog && modalEl()) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -3111,5 +3545,5 @@ const GamePage = (() => {
 
   /* Tests only: a deep copy of the state. */
   const debug = () => (state ? clone(state) : null);
-  return { render, onClick, onInput, onKeydown, debug, logout, wide: true };
+  return { render, onClick, onInput, onChange, onKeydown, debug, logout, wide: true };
 })();

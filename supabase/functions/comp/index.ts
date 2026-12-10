@@ -1,7 +1,7 @@
 // Query for a Million, competitive side: the API (docs/game-quiz.md §15.3).
 //   POST /functions/v1/comp   Authorization: Bearer <the user's access token>   body { op, ... }
 // Every response is JSON with `serverTime`; errors are { error: { code, message } } with code auth | domain |
-// limit | expired | not-found | forbidden | state | bad-request | server.
+// limit | expired | not-found | forbidden | closed | state | bad-request | server.
 // The database is reached with the service role (RLS denies the API roles everything); the grading engine is
 // ../_shared/engine.js on sql.js, with byte-for-byte copies of js/oracle-dialect.js and js/game-core.js.
 // deno-lint-ignore-file no-explicit-any
@@ -26,7 +26,7 @@ const CORS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
-const HTTP: Record<string, number> = { auth: 401, domain: 403, forbidden: 403, 'not-found': 404, limit: 429, expired: 409, state: 409, 'bad-request': 400, server: 500 };
+const HTTP: Record<string, number> = { auth: 401, domain: 403, forbidden: 403, closed: 403, 'not-found': 404, limit: 429, expired: 409, state: 409, 'bad-request': 400, server: 500 };
 
 class ApiError extends Error {
   code: string;
@@ -160,6 +160,26 @@ async function passFrom(a: any, sql: string, extra: any = {}) {
   return n;
 }
 
+/* ---- Groups: who may play now (§17) -------------------------------------------------------------- */
+
+/* A group is closed once its closes_at has passed (null = open). */
+const isClosed = (closesAt: string | null | undefined, at = Date.now()) => !!closesAt && Date.parse(closesAt) <= at;
+
+/* The student's access: { open, group: { id, name } | null, closesAt }. Teachers and students in no group are
+   always open; closesAt in the future is a scheduled close the page announces. */
+async function accessOf(me: any) {
+  if (me.role === 'teacher' || !me.group_id) return { open: true, group: null, closesAt: null };
+  const g = must(await db.from('comp_groups').select('id, name, closes_at').eq('id', me.group_id).maybeSingle(), 'group');
+  if (!g) return { open: true, group: null, closesAt: null };
+  return { open: !isClosed(g.closes_at), group: { id: g.id, name: g.name }, closesAt: g.closes_at };
+}
+/* Every operation that starts, shows or changes an attempt calls this first. */
+async function gate(me: any) {
+  const a = await accessOf(me);
+  if (!a.open) fail('closed', 'The competition is closed for your group.');
+  return a;
+}
+
 /* ---- Student operations ------------------------------------------------------------------------- */
 
 async function opStatus(me: any) {
@@ -179,7 +199,7 @@ async function opStatus(me: any) {
       modes[m].testActive = t ? await viewOf(t, B) : null;
     }
   }
-  return { who: { email: me.email, name: me.name, role: me.role }, limits: { minutes: LIMIT_MINUTES, daily: DAILY }, modes };
+  return { who: { email: me.email, name: me.name, role: me.role }, limits: { minutes: LIMIT_MINUTES, daily: DAILY }, access: await accessOf(me), modes };
 }
 
 async function opStart(me: any, body: any) {
@@ -377,15 +397,16 @@ async function fetchAll(label: string, build: () => any, page = 1000) {
 
 /* Everything the teacher's views and exports need: profiles, attempts (real and test), badges, answers. */
 async function teacherData(answerCols: string) {
-  const profiles = await fetchAll('profiles', () => db.from('profiles').select('user_id, email, name, role, created_at').order('email').order('user_id'));
+  const profiles = await fetchAll('profiles', () => db.from('profiles').select('user_id, email, name, role, group_id, created_at').order('email').order('user_id'));
   const atts = await fetchAll('attempts', () => db.from('attempts').select('id, user_id, mode, db, status, level, prize, used, test, started_at, deadline, finished_at').order('started_at').order('id'));
   const badges = await fetchAll('badges', () => db.from('badges').select('user_id, mode, earned_at, attempt_id').order('user_id').order('mode'));
   const answers = await fetchAll('answers', () => db.from('answers').select(answerCols).order('id'));
-  return { profiles, atts, badges, answers };
+  const groups = must(await db.from('comp_groups').select('id, name, closes_at, created_at').order('name'), 'groups');
+  return { profiles, atts, badges, answers, groups };
 }
 
 async function opTList() {
-  const { profiles, atts, badges, answers } = await teacherData('attempt_id, ok, answered_at');
+  const { profiles, atts, badges, answers, groups } = await teacherData('attempt_id, ok, answered_at');
   const byUser = new Map(profiles.map((p: any) => [p.user_id, p]));
   const students = profiles.map((p: any) => {
     const mine = atts.filter((a: any) => a.user_id === p.user_id);
@@ -400,7 +421,7 @@ async function opTList() {
       const b = badges.find((x: any) => x.user_id === p.user_id && x.mode === m);
       bs[m] = b ? { earned_at: b.earned_at, attempt_id: b.attempt_id } : null;
     }
-    return { user_id: p.user_id, email: p.email, name: p.name, role: p.role, badges: bs, all_five: MODES.every((m) => bs[m]), attempts };
+    return { user_id: p.user_id, email: p.email, name: p.name, role: p.role, group_id: p.group_id || null, badges: bs, all_five: MODES.every((m) => bs[m]), attempts };
   });
   // Every attempt, newest first, real and test, with its owner's role and its answer counts.
   const counts = new Map<string, { answered: number; right: number }>();
@@ -419,7 +440,15 @@ async function opTList() {
       started_at: a.started_at, deadline: a.deadline, finished_at: a.finished_at,
     };
   });
-  return { students, attempts };
+  return { students, attempts, groups: groupsOut(groups, profiles) };
+}
+
+/* The groups for the panel: each with its members (students only), whether it is closed now and its closes_at. */
+function groupsOut(groups: any[], profiles: any[]) {
+  return groups.map((g: any) => ({
+    id: g.id, name: g.name, closes_at: g.closes_at, closed: isClosed(g.closes_at), created_at: g.created_at,
+    members: profiles.filter((p: any) => p.group_id === g.id && p.role !== 'teacher').length,
+  }));
 }
 
 async function opTAttempt(body: any) {
@@ -475,36 +504,106 @@ const minutesBetween = (a: string | null, b: string | null) => (a && b ? Math.ro
    mode. kind 'answers': every answer of every attempt (real and test), with its attempt and its owner. */
 async function opTCsv(body: any = {}) {
   if (body.kind === 'answers') {
-    const { profiles, atts, badges, answers } = await teacherData('id, attempt_id, level, question_id, sql, ok, reason, shown_at, answered_at, tele, flags, version');
+    const { profiles, atts, badges, answers, groups } = await teacherData('id, attempt_id, level, question_id, sql, ok, reason, shown_at, answered_at, tele, flags, version');
     const byUser = new Map(profiles.map((p: any) => [p.user_id, p]));
+    const gname = new Map(groups.map((g: any) => [g.id, g.name]));
     const badgeOf = new Set(badges.map((b: any) => b.attempt_id));
     const byAttempt = new Map<string, any[]>();
     for (const x of answers) { if (!byAttempt.has(x.attempt_id)) byAttempt.set(x.attempt_id, []); byAttempt.get(x.attempt_id)!.push(x); }
     const rows: any[][] = [['role', 'email', 'name', 'attempt_id', 'mode', 'db', 'test', 'status', 'rung', 'prize', 'badge', 'started_at', 'deadline', 'finished_at', 'minutes',
-      'used_clause', 'used_template', 'used_review', 'level', 'question_id', 'ok', 'reason', 'shown_at', 'answered_at', 'seconds', 'runs', 'flags', 'bank_version', 'sql']];
+      'used_clause', 'used_template', 'used_review', 'level', 'question_id', 'ok', 'reason', 'shown_at', 'answered_at', 'seconds', 'runs', 'flags', 'bank_version', 'group', 'sql']];
     for (const a of atts) {
       const p: any = byUser.get(a.user_id) || {};
       const head = [p.role, p.email, p.name, a.id, a.mode, a.db || 'shop', a.test ? 'yes' : 'no', a.status, rungOf(a), a.prize, badgeOf.has(a.id) ? 'yes' : 'no',
         a.started_at, a.deadline, a.finished_at, minutesBetween(a.started_at, a.finished_at),
         a.used && a.used.clause ? 'yes' : 'no', a.used && a.used.template ? 'yes' : 'no', a.used && a.used.review ? 'yes' : 'no'];
       const list = byAttempt.get(a.id) || [];
-      if (!list.length) rows.push([...head, '', '', '', '', '', '', '', '', '', '', '']);
+      const grp = (p.group_id && gname.get(p.group_id)) || '';
+      if (!list.length) rows.push([...head, '', '', '', '', '', '', '', '', '', grp, '']);
       for (const x of list) {
         const secs = x.answered_at ? Math.round((Date.parse(x.answered_at) - Date.parse(x.shown_at)) / 1000) : '';
         rows.push([...head, x.level, x.question_id, x.answered_at ? (x.ok ? 'yes' : 'no') : '', x.reason, x.shown_at, x.answered_at, secs,
-          x.tele && x.tele.runs !== undefined ? x.tele.runs : '', (x.flags || []).join(' '), x.version, x.sql]);
+          x.tele && x.tele.runs !== undefined ? x.tele.runs : '', (x.flags || []).join(' '), x.version, grp, x.sql]);
       }
     }
     return { csv: csvOf(rows) };
   }
-  const { students } = await opTList();
-  const rows: any[][] = [['email', 'name', 'role', ...MODES.flatMap((m) => [`${m}_badge`, `${m}_attempts`, `${m}_best_rung`, `${m}_tests`]), 'badges', 'all_five']];
+  const { students, groups } = await opTList();
+  const gname = new Map(groups.map((g: any) => [g.id, g.name]));
+  const rows: any[][] = [['email', 'name', 'role', ...MODES.flatMap((m) => [`${m}_badge`, `${m}_attempts`, `${m}_best_rung`, `${m}_tests`]), 'badges', 'all_five', 'group']];
   const ordered = [...students.filter((s: any) => s.role !== 'teacher'), ...students.filter((s: any) => s.role === 'teacher')];
   for (const s of ordered) {
     rows.push([s.email, s.name, s.role, ...MODES.flatMap((m) => [s.badges[m] ? s.badges[m].earned_at : '', s.attempts[m].count, s.attempts[m].best, s.attempts[m].tests]),
-      MODES.filter((m) => s.badges[m]).length, s.all_five ? 'yes' : 'no']);
+      MODES.filter((m) => s.badges[m]).length, s.all_five ? 'yes' : 'no', (s.group_id && gname.get(s.group_id)) || '']);
   }
   return { csv: csvOf(rows) };
+}
+
+/* ---- Groups (§17): create, rename, open and close (now or at a set time), delete, put students in them ---- */
+
+const UUID = /^[0-9a-f-]{36}$/i;
+function groupName(v: any) {
+  const name = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
+  if (!name || name.length > 60) fail('bad-request', 'A group name has 1 to 60 characters.');
+  return name;
+}
+const nameTaken = (e: any) => e && (e.code === '23505' || /duplicate key/i.test(String(e.message || '')));
+async function groupsNow() {
+  const profiles = await fetchAll('profiles', () => db.from('profiles').select('user_id, role, group_id').order('user_id'));
+  const groups = must(await db.from('comp_groups').select('id, name, closes_at, created_at').order('name'), 'groups');
+  return { groups: groupsOut(groups, profiles) };
+}
+
+async function opTGroupCreate(body: any) {
+  const name = groupName(body.name);
+  const r = await db.from('comp_groups').insert({ name }).select('id').single();
+  if (r.error) { if (nameTaken(r.error)) fail('state', 'A group with that name already exists.'); must(r, 'group insert'); }
+  return { id: r.data.id, ...(await groupsNow()) };
+}
+
+/* body { id, name?, closesAt? }: closesAt null = open now; 'now' = closed now; an ISO time in the future = closes
+   then. A time in the past is refused (use 'now'), so a typo cannot close a group by surprise. */
+async function opTGroupUpdate(body: any) {
+  if (typeof body.id !== 'string' || !UUID.test(body.id)) fail('bad-request', 'id is missing or malformed.');
+  const patch: any = {};
+  if (body.name !== undefined) patch.name = groupName(body.name);
+  if (body.closesAt !== undefined) {
+    if (body.closesAt === null) patch.closes_at = null;
+    else if (body.closesAt === 'now') patch.closes_at = new Date().toISOString();
+    else {
+      const at = typeof body.closesAt === 'string' ? Date.parse(body.closesAt) : NaN;
+      if (!Number.isFinite(at)) fail('bad-request', 'closesAt must be null, "now" or a date and time.');
+      if (at <= Date.now()) fail('bad-request', 'Choose a time in the future, or close the group now.');
+      patch.closes_at = new Date(at).toISOString();
+    }
+  }
+  if (!Object.keys(patch).length) fail('bad-request', 'Nothing to change.');
+  const r = await db.from('comp_groups').update(patch).eq('id', body.id).select('id');
+  if (r.error) { if (nameTaken(r.error)) fail('state', 'A group with that name already exists.'); must(r, 'group update'); }
+  if (!r.data.length) fail('not-found', 'No such group.');
+  return groupsNow();
+}
+
+async function opTGroupDelete(body: any) {
+  if (typeof body.id !== 'string' || !UUID.test(body.id)) fail('bad-request', 'id is missing or malformed.');
+  const r = must(await db.from('comp_groups').delete().eq('id', body.id).select('id'), 'group delete');
+  if (!r.length) fail('not-found', 'No such group.');
+  return groupsNow();   // its students are in no group now (on delete set null)
+}
+
+/* body { groupId: uuid | null, userIds: [uuid] }: those students move to the group (null = no group). Teachers are
+   left as they are: they are never closed out. */
+async function opTGroupAssign(body: any) {
+  const ids = Array.isArray(body.userIds) ? body.userIds : null;
+  if (!ids || !ids.length || ids.length > 2000 || !ids.every((x: any) => typeof x === 'string' && UUID.test(x))) fail('bad-request', 'userIds must list 1 to 2000 accounts.');
+  const gid = body.groupId === null ? null : body.groupId;
+  if (gid !== null) {
+    if (typeof gid !== 'string' || !UUID.test(gid)) fail('bad-request', 'groupId is malformed.');
+    const g = must(await db.from('comp_groups').select('id').eq('id', gid).maybeSingle(), 'group');
+    if (!g) fail('not-found', 'No such group.');
+  }
+  const moved = must(await db.from('profiles').update({ group_id: gid }).in('user_id', ids).neq('role', 'teacher').select('user_id'), 'profiles update');
+  return { moved: moved.map((x: any) => x.user_id), ...(await groupsNow()) };
 }
 
 async function testAttempt(me: any, body: any) {
@@ -572,11 +671,16 @@ async function who(req: Request) {
   return p;
 }
 
+// status and my-stats answer a closed group too (the page shows the closed screen and the student's record); the
+// rest refuse with 'closed' (§17).
+const gated = (fn: (me: any, body: any) => Promise<any>) => async (me: any, body: any) => { await gate(me); return fn(me, body); };
 const STUDENT_OPS: Record<string, (me: any, body: any) => Promise<any>> = {
-  status: (me) => opStatus(me), 'my-stats': (me) => opMyStats(me), start: opStart, current: opCurrent, submit: opSubmit, rescue: opRescue, lifeline: opLifeline, walk: opWalk,
+  status: (me) => opStatus(me), 'my-stats': (me) => opMyStats(me),
+  start: gated(opStart), current: gated(opCurrent), submit: gated(opSubmit), rescue: gated(opRescue), lifeline: gated(opLifeline), walk: gated(opWalk),
 };
 const TEACHER_OPS: Record<string, (me: any, body: any) => Promise<any>> = {
   't-list': () => opTList(), 't-attempt': (_me, b) => opTAttempt(b), 't-oral': (_me, b) => opTOral(b), 't-csv': (_me, b) => opTCsv(b), 't-jump': opTJump, 't-force': opTForce,
+  't-group-create': (_me, b) => opTGroupCreate(b), 't-group-update': (_me, b) => opTGroupUpdate(b), 't-group-delete': (_me, b) => opTGroupDelete(b), 't-group-assign': (_me, b) => opTGroupAssign(b),
 };
 
 Deno.serve(async (req) => {

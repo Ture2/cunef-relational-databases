@@ -750,3 +750,51 @@ English, texts in EN and ES, as for the shop.
 - The rules dialog has a fifth line: the database is drawn at random, one of five.
 - During an attempt the schema panel starts with "Database: <name>"; four tables show as a 2 × 2 grid.
 - My attempts and the teacher's rows show the database as a tag; the teacher's detail names it.
+
+## 17. Groups: open and close the competition per group (round 9)
+
+The teacher puts students in **groups** (a year, a class) after they sign up, and opens or closes the competitive
+side per group, now or at a time set in advance ("from 12 December on, this group cannot play"). Study mode is never
+closed. Teachers are never closed out. A student in **no group** plays as before (always open): a new sign-up can
+play until the teacher puts them in a group.
+
+### 17.1 Data (migration `20261210120000_comp_groups.sql`)
+- `comp_groups (id uuid, name text 1–60 chars, unique case-insensitive, closes_at timestamptz null, created_at)`:
+  RLS on, no policy, no grant for the API roles.
+- `profiles.group_id uuid null → comp_groups(id) on delete set null` (deleting a group leaves its students in no
+  group). Students still update only their own `name`.
+- A group is **closed** once `closes_at <= now()`; `null` = open; a future time = a scheduled close. "Close now"
+  writes the current time, so the closed screen can say since when.
+
+### 17.2 Server (`comp`)
+- New error code `closed` (HTTP 403).
+- `status` answers `access: { open, group: { id, name } | null, closesAt }` (teachers and students in no group:
+  `{ open: true, group: null, closesAt: null }`). `status` and `my-stats` answer a closed group too; `start`,
+  `current`, `submit`, `rescue`, `lifeline` and `walk` refuse it with `closed`. A running attempt is not ended: it
+  stays as it is (and expires at its deadline as usual); if the group opens again before then, it can be continued.
+- `t-list` adds `groups: [{ id, name, closes_at, closed, members, created_at }]` (members = students) and
+  `group_id` on every account. Both CSVs add a `group` column (the summary at the end, the answers before `sql`).
+
+| op (teacher) | body | answer |
+|---|---|---|
+| `t-group-create` | `{ name }` | `{ id, groups }`; a name already taken → `state` |
+| `t-group-update` | `{ id, name?, closesAt? }` with `closesAt` `null` (open now), `'now'` (close now) or an ISO time in the future (a past time → `bad-request`) | `{ groups }` |
+| `t-group-delete` | `{ id }` | `{ groups }` |
+| `t-group-assign` | `{ groupId: uuid \| null, userIds: [uuid, …] }` (1–2000; teachers are left as they are) | `{ moved, groups }` |
+
+### 17.3 Page
+- **Student.** When `access` says closed (or its `closesAt` passes on the server's clock), the Competitive side
+  shows the closed screen instead of the tiles: the red **Closed** sign, the group and since when, "your attempts and
+  badges are saved", and **Practise in study mode**. A route to an attempt lands there too. During an attempt, a
+  `closed` refusal or the scheduled time passing stops the attempt on screen and shows the closed screen. With a
+  scheduled close ahead, the tiles carry "Your group can play until <date> (<relative>)" and the rules dialog adds
+  a line. The account menu says the competition is closed instead of the attempts left.
+- **Teacher.** Teacher mode has three tabs: Students, **Groups** (with the count of closed groups), Try a mode.
+  Groups: the list on the left (name, students, a state badge: Open, Closes <date>, Closed; then No group, always
+  open) and a field to create one; the chosen group on the right: Rename, Delete (confirmed inline), the sign with
+  **Close now** / **Open now**, **Close automatically on** <date and time> (the teacher's time zone) with Schedule /
+  Change the time and **Cancel the scheduled close**; then its roster (In this group, No group, Everyone; search),
+  where the teacher ticks students (or Select all shown) and **Move**s them to a group or to no group. The Students
+  board adds a group filter, the group under each name, and a Group select on a student's record.
+- Visual: the sign is a shop-door plate hanging from a pixel nail (green Open, red Closed); it swings once when a
+  group turns, and on the student's closed screen (not with reduced motion).
