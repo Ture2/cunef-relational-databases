@@ -185,5 +185,97 @@
       templateNote: 'Creates `stores`, links `customers` to them and indexes the link.',
       explain: 'The parent table must exist before a foreign key points to it. The new column stays optional: the 53 existing sales have no platform.',
     },
+
+    /* The third question of each rung (docs/game-quiz.md §18). */
+    ddl01c: {
+      prompt: 'Create `tags` with `tag_id` (`NUMBER(3)`, primary key) and `label` (`VARCHAR2(20)`, required).',
+      clause: '**CREATE TABLE** with **PRIMARY KEY** and **NOT NULL**.',
+      templateNote: 'Creates `regions` with a key and a required name.',
+      explain: '**PRIMARY KEY** refuses a repeated `tag_id` (ORA-00001). A required column needs **NOT NULL**, and the names must be the ones asked.',
+    },
+    ddl02c: {
+      prompt: 'Add to `sales` an optional column `payment_method` (`VARCHAR2(10)`).',
+      clause: '**ALTER TABLE** `sales` **ADD** the column.',
+      templateNote: 'Adds an optional column to `games`.',
+      explain: 'The 53 sales already exist and have no method: a **NOT NULL** column without a **DEFAULT** cannot be added to them.',
+    },
+    ddl03c: {
+      prompt: 'Create `gift_cards`: `card_code` (`VARCHAR2(12)`, primary key), `amount` (`NUMBER(6,2)`, required), `expires_on` (`DATE`, required) and `note` (`VARCHAR2(40)`, optional), in that order.',
+      clause: '**CREATE TABLE** with **NOT NULL** on the two required columns.',
+      templateNote: 'Creates `vouchers` with a code, a value and a date.',
+      explain: 'A text can be a primary key too. Column order matters: the probe reads the columns in the order you created them.',
+    },
+    ddl04c: {
+      prompt: 'The shop stops tracking stock and ratings: remove the columns `stock` and `rating` from `games` in one statement.',
+      clause: '**ALTER TABLE** … **DROP** (`col1`, `col2`).',
+      templateNote: 'Removes two columns from `sales`.',
+      explain: '`DROP (stock, rating)` removes both at once; **DROP COLUMN** takes only one. Dropping `price` instead would lose the prices.',
+    },
+    ddl05c: {
+      prompt: 'Create `seasons` (`season_code` `CHAR(4)` primary key, `label` `VARCHAR2(20)` required), then add to `games` an optional `season_code` (`CHAR(4)`).',
+      clause: 'Two statements: **CREATE TABLE**, then **ALTER TABLE** `games` **ADD**.',
+      templateNote: 'Creates `channels` and adds a channel code to `sales`.',
+      explain: 'Each statement ends with `;`. The new column is optional because the 24 games have no season yet.',
+    },
+    ddl06c: {
+      prompt: 'Create `coupons`: `coupon_id` (`NUMBER(5)`, primary key), `code` (`VARCHAR2(12)`, required, never repeated) and `pct_off` (`NUMBER(2)`, required).',
+      clause: '**UNIQUE** on `code`, besides **NOT NULL**.',
+      templateNote: 'Creates `gamertags` with a unique tag.',
+      explain: '**UNIQUE** refuses a repeated `code` (ORA-00001). Two coupons may give the same discount, so `pct_off` must not be unique.',
+    },
+    ddl07c: {
+      prompt: 'Create `newsletters`: `newsletter_id` (`NUMBER(4)`, primary key), `subject` (`VARCHAR2(60)`, required) and `sent` (`CHAR(1)`, required, `\'N\'` when not given).',
+      clause: '**DEFAULT** `\'N\'` and **NOT NULL** on `sent`.',
+      templateNote: 'Creates `surveys` whose answers start at 0.',
+      explain: 'An **INSERT** that leaves out `sent` gets `\'N\'`. Without **DEFAULT** it fails with ORA-01400, because the column is **NOT NULL**.',
+    },
+    ddl08c: {
+      prompt: 'Create `refunds`: `refund_id` (`NUMBER(6)`, primary key), `sale_id` (`NUMBER(5)`, required, a sale of `sales`) and `amount` (`NUMBER(8,2)`, required).',
+      clause: '**REFERENCES** `sales (sale_id)` on a required column.',
+      templateNote: 'Creates `game_trailers` linked to `games`.',
+      explain: 'The foreign key refuses a refund of sale 999, which does not exist (ORA-02291). Pointing to `customers` would check the wrong table.',
+    },
+    ddl09c: {
+      prompt: 'Add to `sales` a required column `channel` (`VARCHAR2(6)`), `\'store\'` by default, that only accepts `\'store\'` or `\'online\'`.',
+      clause: '**DEFAULT**, **NOT NULL** and a **CHECK** with **IN** in the same **ADD**.',
+      templateNote: 'Adds a required contact preference to `customers`.',
+      explain: 'The **DEFAULT** fills the 53 existing sales with `\'store\'`. The **CHECK** refuses `\'phone\'` with ORA-02290.',
+    },
+    ddl10c: {
+      prompt: 'Create `preorders`: `preorder_id` (`NUMBER(6)`, primary key), `customer_id` (`NUMBER(4)`, required, a customer of `customers`) and `deposit` (`NUMBER(6,2)`, required, 5 by default, never below 5).',
+      clause: '**REFERENCES**, **DEFAULT** 5 and **CHECK** (`deposit >= 5`).',
+      templateNote: 'Creates `rentals` of at least one day, 7 by default.',
+      explain: '`>= 5` allows exactly 5, the default itself; with `> 5` the default would break the **CHECK**. A deposit of 4.99 fails with ORA-02290.',
+    },
+    ddl11c: {
+      prompt: 'Create `game_awards`: `game_id` (`NUMBER(4)`, a game of `games`), `award_year` (`NUMBER(4)`) and `award` (`VARCHAR2(40)`, required). A game wins at most one award per year: the key is the pair.',
+      clause: 'A composite **PRIMARY KEY** (`game_id`, `award_year`), and **REFERENCES** on `game_id`.',
+      templateNote: 'Creates `customer_years` with one row per customer and year.',
+      explain: 'One game can win in 2024 and 2025, but not twice in 2025 (ORA-00001). A key on `game_id` alone would allow one award ever.',
+    },
+    ddl12c: {
+      prompt: 'Create the view `spain_sales` with `sale_id`, the customer\'s `name`, `sale_date` and `total_paid`, in that order, for the sales of customers from `\'Spain\'`.',
+      clause: '**CREATE VIEW** … **AS** **SELECT** with a **JOIN** to `customers` and a **WHERE** on `country`.',
+      templateNote: 'Creates a view of the sales of RPG games.',
+      explain: 'A view stores the query, not the rows. The country lives in `customers`, hence the **JOIN**; the column order is the one asked.',
+    },
+    ddl13c: {
+      prompt: 'Create the view `top_customers` with `customer_id`, `name` and `spent` (the sum of their `total_paid`), only for customers who have spent more than 100.',
+      clause: '**JOIN**, **GROUP BY** the customer and **HAVING** on the **SUM**.',
+      templateNote: 'Creates a view of the games with 3 sales or more.',
+      explain: '**HAVING** filters the groups by their total; a **WHERE** on `total_paid` would look at single sales. The view lists 8 customers.',
+    },
+    ddl14c: {
+      prompt: 'Add to `customers` an optional `referred_by` (`NUMBER(4)`): the customer who recommended them. If that customer is deleted, the column becomes empty instead of blocking the delete.',
+      clause: 'A foreign key to the same table: **REFERENCES** `customers (customer_id)` **ON DELETE SET NULL**.',
+      templateNote: 'Links each game to the game it continues.',
+      explain: 'A table can point to itself. **ON DELETE SET NULL** empties `referred_by`; without it the delete fails (ORA-02292), and **CASCADE** would delete the referred customer too.',
+    },
+    ddl15c: {
+      prompt: 'Create `studios` (`studio_id` `NUMBER(3)` primary key, `name` `VARCHAR2(40)` required and unique), add to `games` an optional `studio_id` that references it, and create the view `studio_games` with `studio` (the studio\'s name) and `title`.',
+      clause: 'Three statements: **CREATE TABLE**, **ALTER TABLE** … **ADD** with **REFERENCES**, and **CREATE VIEW** with a **JOIN**.',
+      templateNote: 'The same design for clubs of customers.',
+      explain: 'Parent first, then the foreign key, then the view that joins them. Only games with a studio appear in the view, because it uses an inner **JOIN**.',
+    },
   });
 })();

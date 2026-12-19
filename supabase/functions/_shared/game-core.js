@@ -30,6 +30,16 @@
    modeOf(q) / ready(bank, mode)  a question's mode (none = select) / every rung of the mode has a question
    draw(bank, seed, mode='select') / drawMixed(bank, seed) / newRun(bank, seed, mode='select')  (state.mode)
    mixedUnlocked(reached)         reached[m] >= 5 for the five base modes
+
+   Difficulty in study mode (§18):
+   DIFFICULTIES                   ['easy', 'medium', 'hard']; 'progressive' (or none) is the one rising ladder of §4
+   difficultyOf(q)                q.difficulty, else the band of q.level
+   ready(bank, mode, difficulty?) / draw(bank, seed, mode, difficulty?) / drawMixed(bank, seed, difficulty?) /
+   newRun(bank, seed, mode, difficulty?)   with a difficulty: 15 questions of that difficulty only, seeded, in
+                                  ascending level (then id), one per rung; mixed takes 3 of each base mode. Without
+                                  one (or 'progressive') every function works exactly as before (the competitive
+                                  server calls draw(bank, seed, mode)). The state records `difficulty`.
+   runBand(state)                 the band chip of the rung on screen: the run's difficulty, or the rung's band
    answered(state)                the highest rung a run answered right (for reached[mode])
    migrateV1(oldRun, oldBest)     { v: 2, runs: { select }, best: { select }, reached: { select } } (partial)
    kindOf(statementText)          'SELECT' | 'INSERT' | … | 'CREATE TABLE' | 'ALTER TABLE ADD' | 'DROP TABLE' …
@@ -85,10 +95,49 @@ const GameCore = (() => {
   const modeOf = (q) => (q && q.mode) || 'select';   // the select questions of data/game-bank.js have no mode
   const questionsOf = (bank, mode) => bank.questions.filter((q) => modeOf(q) === mode);
   // Every rung of the mode has at least one question (a bank still being written may not).
-  const ready = (bank, mode) => (mode === 'mixed' ? BASE.every((m) => ready(bank, m))
-    : Array.from({ length: TOP }, (_, i) => i + 1).every((l) => questionsOf(bank, mode).some((q) => q.level === l)));
+  // With a difficulty (§18): enough questions of it for a ladder (15, or 3 of each base mode in mixed).
+  const ready = (bank, mode, difficulty) => {
+    if (isDifficulty(difficulty)) {
+      return mode === 'mixed' ? BASE.every((m) => poolOf(bank, m, difficulty).length >= MIXED_EACH) : poolOf(bank, mode, difficulty).length >= TOP;
+    }
+    return mode === 'mixed' ? BASE.every((m) => ready(bank, m))
+      : Array.from({ length: TOP }, (_, i) => i + 1).every((l) => questionsOf(bank, mode).some((q) => q.level === l));
+  };
 
-  function draw(bank, seed, mode = 'select') {
+  /* ---- Difficulty (§18) ----------------------------------------------------------------- */
+
+  // 'progressive' (the default, today's game) climbs the bands; easy, medium and hard keep to one band all the way.
+  const DIFFICULTIES = BANDS.map((b) => b.key);
+  const PROGRESSIVE = 'progressive';
+  const MIXED_EACH = TOP / BASE.length;                 // 3 questions of each base mode in a mixed ladder
+  const isDifficulty = (d) => DIFFICULTIES.includes(d);
+  const difficultyOf = (q) => (q && isDifficulty(q.difficulty) ? q.difficulty : band(Number(q && q.level) || 1));
+  const poolOf = (bank, mode, d) => questionsOf(bank, mode).filter((q) => difficultyOf(q) === d);
+  const byLevel = (a, b) => (a.level - b.level) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  // n distinct items of `list`, chosen with r (a partial Fisher–Yates shuffle of a copy).
+  function pick(r, list, n) {
+    const a = [...list];
+    for (let i = 0; i < n; i++) { const j = i + Math.floor(r() * (a.length - i)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a.slice(0, n);
+  }
+  /* A difficulty ladder: 15 questions of that difficulty, seeded, in ascending level (then id); in mixed, 3 of each
+     base mode, all 15 in the same order. */
+  function drawLadder(bank, seed, mode, difficulty) {
+    const r = rng(seed);
+    const modes = mode === 'mixed' ? BASE : [mode];
+    const each = mode === 'mixed' ? MIXED_EACH : TOP;
+    const chosen = modes.flatMap((m) => {
+      const pool = poolOf(bank, m, difficulty);
+      if (pool.length < each) throw new Error(`GameCore.draw: only ${pool.length} ${difficulty} ${m} questions (${each} needed)`);
+      return pick(r, pool, each);
+    });
+    return chosen.sort(byLevel).map((q) => q.id);
+  }
+  // The band chip of the rung on screen: a difficulty run shows its difficulty; a progressive run the rung's band.
+  const runBand = (state) => (state && isDifficulty(state.difficulty) ? state.difficulty : band((state && state.level) || 1));
+
+  function draw(bank, seed, mode = 'select', difficulty) {
+    if (isDifficulty(difficulty)) return drawLadder(bank, seed, mode, difficulty);
     if (mode === 'mixed') return drawMixed(bank, seed);
     const r = rng(seed);
     const ids = [];
@@ -103,7 +152,8 @@ const GameCore = (() => {
 
   /* Mixed: in each band every base mode once, in a seeded order; the question of that mode is drawn at that level.
      While a bank is incomplete, a level that mode lacks falls back to a select question of that level. */
-  function drawMixed(bank, seed) {
+  function drawMixed(bank, seed, difficulty) {
+    if (isDifficulty(difficulty)) return drawLadder(bank, seed, 'mixed', difficulty);
     const r = rng(seed);
     const ids = [];
     BANDS.forEach((b) => {
@@ -153,13 +203,15 @@ const GameCore = (() => {
     return copy(state);
   }
 
-  function newRun(bank, seed, mode = 'select') {
+  function newRun(bank, seed, mode = 'select', difficulty = PROGRESSIVE) {
     const s = seed >>> 0;
+    const d = isDifficulty(difficulty) ? difficulty : PROGRESSIVE;
     return {
       v: 1,
       mode,
+      difficulty: d,
       seed: s,
-      ids: draw(bank, s, mode),
+      ids: draw(bank, s, mode, d),
       level: 1,
       status: 'playing',
       prize: 0,
@@ -793,6 +845,7 @@ const GameCore = (() => {
     LADDER, SAFE, BANDS, band, prize, safePrize, rng, draw, newRun, pass, fail, rescue, walkAway, useLifeline,
     checkQuery, unsafe, oracleCheck, grade, diagnose, nearest,
     MODES, modeOf, ready, drawMixed, mixedUnlocked, answered, migrateV1, kindOf, checkAnswer, defaultChecks, snapshotsOf, gradeChecks,
+    DIFFICULTIES, PROGRESSIVE, difficultyOf, runBand,
   };
 })();
 
