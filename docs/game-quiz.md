@@ -798,3 +798,99 @@ play until the teacher puts them in a group.
   board adds a group filter, the group under each name, and a Group select on a student's record.
 - Visual: the sign is a shop-door plate hanging from a pixel nail (green Open, red Closed); it swings once when a
   group turns, and on the student's closed screen (not with reduced motion).
+
+## 19. Group owners, archive and invitations (round 11)
+
+Three changes to the groups of §17: each group **belongs to the teacher who creates it**, a group can be
+**archived**, and students **join a group themselves** with an invitation link or code. Study mode is unchanged.
+
+### 19.1 Data (migration `20261219130000_comp_groups_owner_archive_invite.sql`)
+- `comp_groups.owner_id uuid null → profiles(user_id) on delete set null`: the creating teacher.
+- **Backfill:** the groups made before this migration get the only teacher as owner when there is exactly one
+  teacher. Otherwise they stay with **no owner**, and every teacher sees and manages them (the panel says
+  "Shared"). A group whose owner account is deleted also becomes shared.
+- Names are unique **per owner** (case-insensitive): two teachers may both have "Group A", and creating a group
+  never reveals another teacher's group names.
+- `comp_groups.archived_at timestamptz null`: archived since then; `null` = not archived. `closes_at` is left as it
+  was, so Restore gives the group back exactly as it was (open, scheduled or closed).
+- `comp_groups.invite_code text` (8 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`: no 0 O 1 I L; unique; a new
+  group gets one from `public.comp_invite_code()`) and `invite_on boolean default true`.
+- `profiles.join_tries`, `profiles.join_window_at`: the rate limit of `join` (students cannot write them).
+- `public.comp_join(p_user, p_code, p_max, p_window_s)` (service role only): counts the try, finds the group by
+  code, checks it and moves the student in, in one transaction.
+- RLS: unchanged deny-all for `anon` and `authenticated` on `comp_groups`; the two functions are not executable by
+  the API roles.
+
+### 19.2 What a teacher sees
+A teacher sees and manages:
+- **their own groups**, and the shared ones (no owner);
+- the **students of those groups**, and the **students in no group** (so they can still add newcomers by hand);
+- **their own account** and its test attempts.
+
+Never another teacher's account or test attempts, nor the students of another teacher's groups (their attempts, oral
+check or CSV rows). Every teacher op enforces it on the server:
+
+| op | for something outside this teacher's scope |
+|---|---|
+| `t-list`, `t-csv` (both kinds) | not listed |
+| `t-attempt`, `t-oral` | `not-found` |
+| `t-group-update`, `t-group-delete` | `not-found` (another teacher's group is never confirmed to exist) |
+| `t-group-assign` | a group not theirs → `not-found`; any account not theirs → `forbidden`, and nothing moves |
+
+`t-jump` and `t-force` already worked only on the teacher's own test attempts.
+
+### 19.3 Archive
+- `t-group-update { id, archived: true }` archives (keeps an earlier `archived_at`); `{ archived: false }` restores.
+- **Archived = closed** for its students whatever `closes_at` says: the gate refuses `start`, `current`, `submit`,
+  `rescue`, `lifeline` and `walk` with `closed`; `status` answers `access: { open: false, group, closesAt, archived:
+  true }`, where `closesAt` is when it closed (its past `closes_at`, else `archived_at`), so the student's closed
+  screen says since when.
+- Data and attempts are kept; the teacher still sees the group's students and their attempts.
+- An archived group takes **no new members**: `join` answers `off`, `t-group-assign` into it answers `state`
+  (`reason: 'archived'`). Moving its students out is allowed. It takes only a rename, a restore or a delete:
+  `closesAt`, `inviteOn` and `newCode` answer `state` (`reason: 'archived'`).
+
+### 19.4 Invitations
+- **Link:** `https://ture2.github.io/cunef-relational-databases/#/game/unirse/<code>` (built from the page's own
+  address, so it also works on a local copy); `?lang=es|en` before the `#` still works. The page also accepts the
+  code with a hyphen or in lower case (`abcd-2345`).
+- `t-group-update { id, inviteOn: false | true }` turns the invitation off or on; `{ id, newCode: true }` gives a new
+  code at once (the old link and code stop working; the students already in the group stay).
+- **Student op `join { code }`** (not gated: a closed group can be joined, and the student then sees the closed
+  screen) answers `{ joined: { group: { id, name }, owner: <teacher's name>, already: bool }, access }`. Refusals carry
+  `error.reason` and never name a group:
+
+| reason | code | when |
+|---|---|---|
+| `unknown` | `not-found` | no group has this code (or it is malformed) |
+| `off` | `not-found` | the group's invitations are off, or it is archived |
+| `other-group` | `state` | the student is already in another group: only a teacher moves them (so nobody leaves a closed group by joining an open one) |
+| `teacher` | `forbidden` | a teacher opened the link (teachers are never in groups) |
+| `join-limit` | `limit` | 10 tries per student in 10 minutes, whatever their result |
+
+Joining the group one is already in answers `already: true`.
+
+### 19.5 Page
+- **Teacher, Groups tab.** Each group's panel adds Archive (next to Rename and Delete) and, under the sign, **Invite
+  students**: the code in eight big cells (the display face, one character per cell, readable from the back of a
+  classroom; read out letter by letter to screen readers), the link with **Copy link**, **Turn invitations off / on**
+  (off: the cells are dashed and grey, the link is hidden) and **New code** (confirmed inline; Esc or Cancel closes
+  it and the focus goes back). A shared group says so under its name. The list hides archived groups; **Archived
+  (n)**, a disclosure at its foot, lists them with **Restore**. An archived group's panel shows the red sign, since
+  when, what Restore gives back, and its members (no Move into it; it is not a Move target anywhere).
+- **Student.** `#/game/unirse/<code>` keeps the code in `localStorage` (`game-comp-join`, one day) and shows
+  `#/game/unirse`: "You are invited to a group", the code cells, then the email-code sign-in and the name step; then
+  `join` runs once and the page goes to the Competitive tiles under "You joined <group> (<teacher>)" (or the closed
+  sign, when the group is closed). `#/game/unirse` without a code asks for it (a field; Enter joins); the Competitive
+  screen of a student in no group links to it ("Join a group with an invitation code"). A refusal says what happened
+  and what to do: type the code again (unknown, off), ask the teacher to move you (other group), Teacher mode
+  (teacher), wait ten minutes (too many tries).
+
+### 19.6 Checks
+- `node check-comp-server.mjs --e2e`: two teachers who never see each other's groups, students, attempts, oral
+  check or CSV rows, and every cross-teacher op refused; invitations (join, already, off, new code, old code dead);
+  the refusals; archive and restore (closed for the student, kept data, no new members, `closes_at` given back); a
+  closed group joined; the rate limit; RLS on `comp_groups` and `comp_join`.
+- `COMP=1 node check-game.mjs`: in the teacher's page the invitation block (Copy link, off/on, New code with Esc),
+  a student's link → sign-in → joined, the refusals on the page, archive and restore, a second teacher's group and
+  student never shown; no horizontal scroll at 390 px.

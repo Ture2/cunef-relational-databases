@@ -117,8 +117,9 @@
     if (old) { history.replaceState(null, '', old); return parse(); }
     if (PAGES[hash]) return { course: 'relational', section: null, rest: '', module: PAGES[hash] };
     // The game: #/game/<mode> (study: select, insert, update, delete, ddl, mixed), #/game/comp/<mode> (competitive)
-    // and #/game/profesor (teacher mode); GamePage reads `rest` ('insert', 'comp/insert', 'profesor').
-    const g = hash.match(/^#\/game\/((?:comp\/)?[a-z]+)$/);
+    // #/game/profesor (teacher mode) and #/game/unirse[/<code>] (join a group by invitation, docs/game-quiz.md §19);
+    // GamePage reads `rest` ('insert', 'comp/insert', 'profesor', 'unirse/ABCD2345').
+    const g = hash.match(/^#\/game\/((?:comp\/)?[a-z]+|unirse\/[A-Za-z0-9-]{1,20})$/);
     if (g) return { course: 'relational', section: null, rest: g[1], module: GamePage };
     let m = hash.match(/^#\/relational\/(theory|er|logical|normalization|sql)(?:\/(.*))?$/);
     if (m) return { course: 'relational', section: m[1], rest: m[2] || '' };

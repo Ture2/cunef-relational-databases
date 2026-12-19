@@ -79,8 +79,9 @@ const GamePage = (() => {
   const refs = new Map();             // question id → Promise of the reference result (select) or checks (DML, DDL)
   let baseline = null;                // { setup, p }: the promise of that setup's snapshot (the Run diff compares against it)
 
-  /* The game route: '' (select screen), 'insert', 'comp/insert', 'profesor', or null when the page is not the game. */
-  const routeMode = () => { const r = /^#\/game(?:\/((?:comp\/)?[a-z]+))?$/.exec(location.hash); return r ? (r[1] || '') : null; };
+  /* The game route: '' (select screen), 'insert', 'comp/insert', 'profesor', 'unirse' or 'unirse/<code>' (an
+     invitation, §19), or null when the page is not the game. */
+  const routeMode = () => { const r = /^#\/game(?:\/((?:comp\/)?[a-z]+|unirse\/[A-Za-z0-9-]{1,20}))?$/.exec(location.hash); return r ? (r[1] || '') : null; };
   const onRoute = () => routeMode() !== null;
   // The page on screen is the one this module state describes (the same route and the same view).
   const onPage = () => {
@@ -341,6 +342,14 @@ const GamePage = (() => {
       sideStore.save({ side: 'comp' });
       return back();
     }
+    joinNote = null;                       // the "You joined" note lasts until the next route
+    if (r === 'unirse' || r.startsWith('unirse/')) {   // an invitation (§19): the code is kept through the sign-in
+      if (r.startsWith('unirse/')) { const c = normCode(r.slice(7)); if (c) joinStore.save(c); history.replaceState(null, '', '#/game/unirse'); }
+      join = { busy: false, err: null };
+      sideStore.save({ side: 'comp' });
+      compOpen('unirse');
+      return undefined;
+    }
     if (r === 'historial') {               // My attempts: after sign-in, loaded fresh on every visit
       hist = { data: null, loading: false };
       compOpen(r);
@@ -375,7 +384,7 @@ const GamePage = (() => {
     if (!onRoute()) return;
     let html;
     try {
-      html = view === 'run' ? pageHtml() : view === 'start' ? startHtml() : view === 'teacher' ? teacherHtml() : view === 'history' ? historyHtml() : view === 'wait' ? waitHtml() : selectHtml();
+      html = view === 'run' ? pageHtml() : view === 'start' ? startHtml() : view === 'teacher' ? teacherHtml() : view === 'history' ? historyHtml() : view === 'join' ? joinHtml() : view === 'wait' ? waitHtml() : selectHtml();
     } catch (e) { showBroken(e); return; }
     // A text field being typed in (the teacher's search) keeps the focus and the caret when the server's answer
     // redraws the page meanwhile.
@@ -394,7 +403,7 @@ const GamePage = (() => {
     // A verdict waiting for the rescue answer comes back first; else the first visit opens the tour.
     const p = pendingNow();
     if (p && onPage()) openDialog({ kind: 'rescue', sql: p.sql, back: 'game-lock' });
-    else if (onPage() && view !== 'start' && view !== 'teacher' && view !== 'history' && hasIntro() && !introCall('seen')) openIntro();
+    else if (onPage() && view !== 'start' && view !== 'teacher' && view !== 'history' && view !== 'join' && hasIntro() && !introCall('seen')) openIntro();
   }
 
   /* ---- Onboarding (js/game-intro.js, global GameIntro; it may be missing) ------------------ */
@@ -499,7 +508,7 @@ const GamePage = (() => {
   const BACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3h2v2H7v2h7v2H7v2h2v2H7v-2H5V9H3V7h2V5h2z"/></svg>';
 
   function toolsHtml() {
-    const back = mode || view === 'teacher' || view === 'history' ? `<button type="button" class="wr-btn is-back" data-action="game-modes" data-fid="game-modes"${locked() ? ' disabled' : ''}>${BACK}${esc(t('Modes'))}</button>` : '';
+    const back = mode || view === 'teacher' || view === 'history' || view === 'join' ? `<button type="button" class="wr-btn is-back" data-action="game-modes" data-fid="game-modes"${locked() ? ' disabled' : ''}>${BACK}${esc(t('Modes'))}</button>` : '';
     const clock = view === 'run' && isComp() ? clockHtml() : '';
     const lang = (v, short, name) => `<button type="button" class="wr-seg-btn" data-action="game-lang" data-value="${v}" data-fid="game-lang-${v}" lang="${v}" aria-pressed="${LANG === v}" title="${esc(name)}"${locked() ? ' disabled' : ''}>${short}<span class="sr-only"> ${esc(name)}</span></button>`;
     return `${clock}${back}<button type="button" class="wr-btn is-help" data-action="game-help" data-fid="game-help"${locked() ? ' disabled' : ''}><span class="wr-q" aria-hidden="true">?</span>${esc(t('How to play'))}</button>
@@ -1728,6 +1737,7 @@ const GamePage = (() => {
   const freshTeacher = () => ({
     tab: 'students', list: null, attempts: null, detail: null, oral: null, oralFor: null, loading: false, filter: { role: 'all', kind: 'all' }, q: '', sel: null,
     groups: null, gturn: null, gsel: null, gview: null, gq: '', gpick: new Set(), gmove: null, gedit: null, gfilter: 'all', gbusy: false,
+    garch: false,   // §19: the Archived section of the groups list is open
   });
   let teacher = freshTeacher();
   let hist = { data: null, loading: false }; // My attempts (route historial): the last `my-stats`
@@ -1748,7 +1758,7 @@ const GamePage = (() => {
   const L = (o) => (o ? o[LANG] || o.en || '' : '');
 
   class CompError extends Error {
-    constructor(code, message, status) { super(message || code); this.code = code; this.status = status || 0; }
+    constructor(code, message, status, reason) { super(message || code); this.code = code; this.status = status || 0; this.reason = reason || null; }
   }
   // What each failure says (the server's own messages are English: these are the page's words).
   const ERR = {
@@ -1866,7 +1876,7 @@ const GamePage = (() => {
     let out = null;
     try { out = await res.json(); } catch (e) { throw new CompError(res.status >= 500 || !res.status ? 'offline' : 'other', '', res.status); }
     if (out && out.serverTime) { const st = Date.parse(out.serverTime); if (Number.isFinite(st)) offset = st - Date.now(); }
-    if (out && out.error) throw new CompError(out.error.code, out.error.message, res.status);
+    if (out && out.error) throw new CompError(out.error.code, out.error.message, res.status, out.error.reason);
     if (!res.ok) throw new CompError(res.status >= 500 ? 'offline' : 'other', '', res.status);
     if (op === 'status') publish(out);
     return out;
@@ -1979,8 +1989,9 @@ const GamePage = (() => {
     showPage();
     if (view === 'teacher' && isTeacher() && teacher.tab === 'students' && !teacher.list) teacherLoad();
     if (view === 'history' && compReadyFor() && !hist.data && !hist.loading) historyLoad();
+    if (view === 'join') joinMaybe();
   }
-  const viewOf = (route) => (route === 'profesor' ? 'teacher' : route === 'historial' ? 'history' : 'select');
+  const viewOf = (route) => (route === 'profesor' ? 'teacher' : route === 'historial' ? 'history' : route === 'unirse' ? 'join' : 'select');
 
   function waitHtml() {
     return `<section class="wr-game is-chooser" data-mode="" data-view="wait" data-route="${esc(curRoute)}" aria-labelledby="wr-h">
@@ -2265,7 +2276,7 @@ const GamePage = (() => {
     const whoBar = `<div class="wr-who"><span class="wr-who-n">${esc(srv.who.name)}</span><span class="wr-who-e">${esc(srv.who.email)}</span>
         <a class="wr-btn is-small" href="#/game/historial" data-fid="game-history">${esc(t('My attempts'))}</a>
         <button type="button" class="wr-btn is-small" data-action="game-logout" data-fid="game-logout">${esc(t('Sign out'))}</button>`;
-    if (closedNow()) return `${whoBar}</div>${closedHtml()}`;
+    if (closedNow()) return `${whoBar}</div>${joinedHtml()}${closedHtml()}`;
     const soon = access().closesAt && !isTeacher()
       ? `<p class="wr-msg is-warn wr-srv wr-closing" id="wr-closing">${esc(t('Your group can play until {date} ({rel}).', { date: fmtDate(access().closesAt), rel: relTime(access().closesAt) }))}</p>` : '';
     const tiles = PLAY_MODES.map((m) => {
@@ -2289,8 +2300,168 @@ const GamePage = (() => {
     const got = PLAY_MODES.filter((m) => srv.modes[m] && srv.modes[m].badge).length;
     return `${whoBar}
         <span class="wr-who-badges">${esc(t('{n} of 5 badges', { n: got }))}</span></div>
-      ${compMsg ? `<p class="wr-msg is-err wr-srv">${esc(compMsg)}</p>` : ''}${soon}
-      <ul class="wr-modes is-comp" id="wr-modes" aria-labelledby="wr-modes-h">${tiles}</ul>`;
+      ${joinedHtml()}${compMsg ? `<p class="wr-msg is-err wr-srv">${esc(compMsg)}</p>` : ''}${soon}
+      <ul class="wr-modes is-comp" id="wr-modes" aria-labelledby="wr-modes-h">${tiles}</ul>
+      ${!isTeacher() && !access().group ? `<p class="wr-join-link"><a href="#/game/unirse" data-fid="game-join-link">${esc(t('Join a group with an invitation code'))}</a></p>` : ''}`;
+  }
+
+  /* ---- Joining a group with an invitation (§19) ----------------------------------------------------------
+     #/game/unirse/<code> (the teacher's link) keeps the code in localStorage and becomes #/game/unirse; the code
+     survives the email-code sign-in and the name step, then the op `join` runs once. #/game/unirse alone asks for
+     the code (projected in class). After joining: the competitive tiles (or the closed sign) under "You joined …". */
+
+  const JOIN_KEY = 'game-comp-join';
+  const normCode = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+  const codeOk = (c) => /^[A-HJKMNP-Z2-9]{8}$/.test(c);
+  const prettyCode = (c) => (c && c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c || '');
+  const joinStore = {
+    load() { try { const j = JSON.parse(localStorage.getItem(JOIN_KEY) || 'null'); return j && j.code && Date.now() - j.at < 86400000 ? j.code : null; } catch (e) { return null; } },
+    save(code) { try { localStorage.setItem(JOIN_KEY, JSON.stringify({ code, at: Date.now() })); } catch (e) { /* no storage: the code lasts this visit */ } joinMem = code; },
+    clear() { try { localStorage.removeItem(JOIN_KEY); } catch (e) { /* nothing kept */ } joinMem = null; },
+  };
+  let joinMem = null;                 // the code when storage is blocked
+  const joinCode = () => joinStore.load() || joinMem;
+  let join = { busy: false, err: null };   // err: { reason, code } of the last refusal
+  let joinNote = null;                // { group, owner, already } after joining, shown over the tiles
+
+  /* The code as eight cells (an arcade initials entry): read out letter by letter. */
+  function codeCells(code, { big = false, off = false } = {}) {
+    const c = String(code || '');
+    const cell = (ch) => `<span class="wr-cc">${esc(ch)}</span>`;
+    return `<span class="wr-code8${big ? ' is-big' : ''}${off ? ' is-off' : ''}" role="img" aria-label="${esc(t('Invitation code {code}', { code: c.split('').join(' ') }))}">
+        <span class="wr-cc-g" aria-hidden="true">${c.slice(0, 4).split('').map(cell).join('')}</span><span class="wr-cc-dash" aria-hidden="true"></span><span class="wr-cc-g" aria-hidden="true">${c.slice(4).split('').map(cell).join('')}</span></span>`;
+  }
+
+  function joinMaybe() {
+    if (view === 'join' && compReadyFor() && joinCode() && !join.busy && !join.err) guard(joinRun);
+  }
+
+  async function joinRun() {
+    const code = joinCode();
+    if (!code) return;
+    if (!codeOk(code)) { join.err = { reason: 'unknown', code }; joinStore.clear(); showPage(); focusJoin(); return; }
+    join.busy = true;
+    showPage();
+    let r;
+    try { r = await api('join', { code }); } catch (e) {
+      join.busy = false;
+      if (!(e instanceof CompError)) throw e;
+      if (e.code === 'auth') { onCompError(e); return; }
+      const reason = ['unknown', 'off', 'other-group', 'teacher', 'join-limit'].includes(e.reason) ? e.reason : e.code === 'offline' ? 'offline' : 'other';
+      join.err = { reason, code };
+      if (!['offline', 'other', 'join-limit'].includes(reason)) joinStore.clear();   // a retry keeps only a code that may still work
+      if (view === 'join' && routeMode() === 'unirse') { showPage(); focusJoin(); }
+      return;
+    }
+    join.busy = false;
+    joinStore.clear();
+    try { srv = await api('status'); } catch (e) { /* the access follows at the next status */ }
+    const j = r.joined || {};
+    joinNote = { group: (j.group && j.group.name) || '', owner: j.owner || '', already: !!j.already };
+    if (routeMode() !== 'unirse') return;
+    history.replaceState(null, '', '#/game');
+    enter('study', null);
+    sideStore.save({ side: 'comp' });
+    view = 'select';
+    curRoute = '';
+    showPage();
+    const h = document.getElementById('wr-joined-h');
+    if (h) h.focus({ preventScroll: false });
+    announce(joinedText());
+  }
+  const focusJoin = () => { const h = document.getElementById('wr-join-h'); if (h) h.focus({ preventScroll: true }); };
+
+  function joinedText() {
+    const n = joinNote;
+    if (!n) return '';
+    if (n.already) return n.owner ? t('You are already in {group} ({teacher}).', { group: n.group, teacher: n.owner }) : t('You are already in {group}.', { group: n.group });
+    return n.owner ? t('You joined {group} ({teacher}).', { group: n.group, teacher: n.owner }) : t('You joined {group}.', { group: n.group });
+  }
+  /* Over the tiles (or the closed sign), once, after joining. */
+  function joinedHtml() {
+    if (!joinNote) return '';
+    return `<section class="wr-joined" aria-labelledby="wr-joined-h">${CHECK}
+        <div><h3 class="wr-joined-h" id="wr-joined-h" tabindex="-1">${esc(joinedText())}</h3>
+        <p>${esc(closedNow() ? t('The competition is closed for this group right now. Your teacher decides when it opens.') : t('Your competitive attempts now count in this group.'))}</p></div>
+      </section>`;
+  }
+
+  /* The field to type a code (also under a refused one, to try another). */
+  function joinEntryHtml(prefill = '') {
+    return `<div class="wr-id-f wr-join-f"><label for="wr-join-code">${esc(t('Invitation code'))}</label>
+          <input id="wr-join-code" class="wr-input wr-join-in" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="ABCD-2345" value="${esc(prettyCode(prefill))}" aria-describedby="wr-join-msg"></div>
+        <p class="wr-id-msg" id="wr-join-msg" role="alert">${esc(join.msg || '')}</p>
+        <p class="wr-id-a"><button type="button" class="wr-btn is-primary" data-action="game-join-go" data-fid="game-join-go">${esc(t('Join the group'))}</button>
+          <a class="wr-btn" href="#/game/entrar" data-fid="game-join-back">${esc(t('Back to the competition'))}</a></p>`;
+  }
+
+  /* A refusal: what happened and what to do next. */
+  function joinErrHtml() {
+    const e = join.err;
+    const back = `<a class="wr-btn${['other-group'].includes(e.reason) ? ' is-primary' : ''}" href="#/game/entrar" data-fid="game-join-back">${esc(t('Back to the competition'))}</a>`;
+    const retry = `<button type="button" class="wr-btn is-primary" data-action="game-join-retry" data-fid="game-join-retry">${esc(t('Try again'))}</button>`;
+    const C = {
+      unknown: [t('This code does not work'), t('Check it with your teacher: it may be mistyped, or a new code may have replaced it. Type it again below.'), 'entry'],
+      off: [t('This group is not taking new students'), t('Its invitations are off right now. Ask your teacher to turn them on, or type another code below.'), 'entry'],
+      'other-group': [t('You are already in a group'), t('Each student belongs to one group. To change group, ask your teacher to move you.'), 'back'],
+      teacher: [t('Teachers do not join groups'), t('Share this link with your students. Your groups are in Teacher mode.'), 'teacher'],
+      'join-limit': [t('Too many tries'), t('Wait ten minutes, then try again.'), 'retry'],
+      offline: [t('The code could not be checked'), t(ERR.offline), 'retry'],
+      other: [t('The code could not be checked'), t(ERR.other), 'retry'],
+    }[e.reason] || [t('The code could not be checked'), t(ERR.other), 'retry'];
+    const acts = C[2] === 'entry' ? joinEntryHtml(e.reason === 'off' ? '' : e.code)
+      : C[2] === 'teacher' ? `<p class="wr-id-a"><a class="wr-btn is-primary" href="#/game/profesor" data-fid="game-join-teacher">${esc(t('Teacher mode'))}</a></p>`
+        : C[2] === 'retry' ? `<p class="wr-id-a">${retry}${back}</p>` : `<p class="wr-id-a">${back}</p>`;
+    return `<div class="wr-join is-err">
+        <h3 class="wr-join-h" id="wr-join-h" tabindex="-1">${esc(C[0])}</h3>
+        ${e.code && codeOk(e.code) ? codeCells(e.code, { off: true }) : ''}
+        <p class="wr-join-t">${esc(C[1])}</p>
+        ${acts}
+      </div>`;
+  }
+
+  function joinHtml() {
+    const code = joinCode();
+    let body;
+    if (!configured()) body = `<div class="wr-card wr-srv-off"><p>${esc(t('The competition is not set up yet.'))}</p></div>`;
+    else if (join.err) body = joinErrHtml();
+    else if (!code) {
+      body = `<div class="wr-join">
+          <h3 class="wr-join-h" id="wr-join-h" tabindex="-1">${esc(t('Type the invitation code'))}</h3>
+          <p class="wr-join-t">${esc(t('Your teacher shows it in class or sends it as a link: 8 letters and digits.'))}</p>
+          ${joinEntryHtml()}
+        </div>`;
+    } else if (!session || !srv || !srv.who.name) {
+      body = `<div class="wr-join">
+          <h3 class="wr-join-h" id="wr-join-h" tabindex="-1">${esc(t('You are invited to a group'))}</h3>
+          ${codeCells(code)}
+          <p class="wr-join-t">${esc(!session ? t('Sign in with your @{domain} email: you join the group as soon as you are in.', { domain: DOMAIN }) : t('Write your name to finish: then you join the group.'))}</p>
+          <p class="wr-id-a"><button type="button" class="wr-btn is-small" data-action="game-join-other" data-fid="game-join-other">${esc(t('Use another code'))}</button></p>
+        </div>${compSelectHtml()}`;
+    } else {
+      body = `<div class="wr-join"><h3 class="wr-join-h" id="wr-join-h" tabindex="-1">${esc(t('You are invited to a group'))}</h3>${codeCells(code)}
+          <p class="wr-load-msg" role="status">${esc(t('Joining the group…'))}</p></div>`;
+    }
+    return `<section class="wr-game is-chooser is-join" data-mode="" data-view="join" data-route="unirse" aria-labelledby="wr-h">
+        <header class="wr-hud" id="wr-hud">${hudHtml()}</header>
+        <div class="wr-select"><h2 class="wr-h2 wr-join-h2">${esc(t('Join a group'))}</h2>${body}</div>
+        <div id="wr-dialogs"></div>
+      </section>`;
+  }
+
+  /* The code typed in the field: kept, then joined at once when signed in (else after the sign-in). */
+  function joinGo() {
+    const c = normCode(fieldVal('wr-join-code'));
+    if (!codeOk(c)) {
+      join.msg = t('The code has 8 letters and digits, such as ABCD-2345.');
+      showPage(); focusField('wr-join-code');
+      return;
+    }
+    join = { busy: false, err: null, msg: '' };
+    joinStore.save(c);
+    showPage();
+    if (compReadyFor()) guard(joinRun);
+    else focusField('wr-login-email');
   }
 
   /* ---- An attempt: rules, start, clock, telemetry ----------------------------------------------------- */
@@ -2807,7 +2978,7 @@ const GamePage = (() => {
           <input id="wr-tsearch" class="wr-input wr-tsearch" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(t('Search by name or email'))}" value="${esc(teacher.q)}">
           <div class="wr-sides is-small" role="group" aria-label="${esc(t('Who'))}">${seg('all', t('Everyone'))}${seg('student', t('Students'))}${seg('teacher', t('Teachers'))}</div>
           ${(teacher.groups || []).length ? `<label class="sr-only" for="wr-tgroup">${esc(t('Group'))}</label>
-          <select id="wr-tgroup" class="wr-input wr-select-in">${groupOptions(teacher.gfilter, { all: t('All groups') })}</select>` : ''}
+          <select id="wr-tgroup" class="wr-input wr-select-in">${groupOptions(teacher.gfilter, { all: t('All groups'), archived: 'all' })}</select>` : ''}
           <ul class="wr-plist" id="wr-plist">${peopleListHtml(people, sel)}</ul>
         </aside>
         <div class="wr-ficha" id="wr-ficha">${sel ? fichaHtml(sel) : `<p class="wr-tag">${esc((teacher.list || []).length ? t('No account matches.') : t('No students yet.'))}</p>`}</div>
@@ -2996,33 +3167,40 @@ const GamePage = (() => {
      the teacher ticks accounts and moves them to a group (or to no group). */
 
   const groupById = (id) => (id && (teacher.groups || []).find((g) => g.id === id)) || null;
-  /* 'open', 'scheduled' (a close time ahead) or 'closed' (its time has passed), on the server's clock. */
+  /* 'open', 'scheduled' (a close time ahead), 'closed' (its time has passed) or 'archived' (§19: closed whatever its
+     time says), on the server's clock. */
   function groupState(g) {
+    if (g && g.archived) return 'archived';
     if (!g || !g.closes_at) return 'open';
     return Date.parse(g.closes_at) <= now() ? 'closed' : 'scheduled';
   }
   function groupStateText(g) {
     const st = groupState(g);
+    if (st === 'archived') return t('Archived');
     if (st === 'closed') return t('Closed');
     if (st === 'scheduled') return t('Closes {date}', { date: fmtDay(g.closes_at) });
     return loc(['Open', 'Abierto']);
   }
   const groupStateChip = (g) => (g ? `<span class="wr-gchip is-${groupState(g)}">${esc(groupStateText(g))}</span>` : '');
-  /* <option>s: an optional first entry (all), then No group, then every group by name. */
-  function groupOptions(value, { all = null } = {}) {
+  /* <option>s: an optional first entry (all), then No group, then the groups by name. archived: 'all' lists the
+     archived groups too (marked), 'value' only the one already chosen, 'none' never (a Move target, §19). */
+  function groupOptions(value, { all = null, archived = 'value' } = {}) {
     const opt = (v, label) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(label)}</option>`;
-    return `${all ? opt('all', all) : ''}${opt('none', t('No group'))}${(teacher.groups || []).map((g) => opt(g.id, g.name)).join('')}`;
+    const gs = (teacher.groups || []).filter((g) => !g.archived || archived === 'all' || (archived === 'value' && g.id === value));
+    return `${all ? opt('all', all) : ''}${opt('none', t('No group'))}${gs.map((g) => opt(g.id, g.archived ? t('{name} (archived)', { name: g.name }) : g.name)).join('')}`;
   }
   const nStudents = (n) => (n === 1 ? t('1 student') : t('{n} students', { n }));
   const studentsOf = () => (teacher.list || []).filter((s) => s.role !== 'teacher');
-  /* The group on screen: the chosen one while it exists, else the first group, else No group. */
+  /* The group on screen: the chosen one while it exists (archived too), else the first open group, else No group. */
   function groupSel() {
     const gs = teacher.groups || [];
     if (teacher.gsel === 'none') return 'none';
-    return groupById(teacher.gsel) || gs[0] || 'none';
+    return groupById(teacher.gsel) || gs.find((g) => !g.archived) || 'none';
   }
-  /* The roster's view: who is in this group, who is in no group, or everyone; an empty group starts on No group. */
+  /* The roster's view: who is in this group, who is in no group, or everyone; an empty group starts on No group. An
+     archived group shows its members only (it takes no new ones). */
   function rosterView(sel) {
+    if (sel !== 'none' && sel.archived) return 'here';
     if (teacher.gview && !(sel === 'none' && teacher.gview === 'none')) return teacher.gview;
     if (sel === 'none') return 'here';
     return studentsOf().some((s) => s.group_id === sel.id) ? 'here' : 'none';
@@ -3038,8 +3216,11 @@ const GamePage = (() => {
   /* Where Move sends the ticked accounts: the chosen target, else this group (or No group when the roster already
      shows this group's members). */
   function moveTarget(sel) {
-    if (teacher.gmove && (teacher.gmove === 'none' || groupById(teacher.gmove))) return teacher.gmove;
-    if (sel === 'none') return (teacher.groups || [])[0] ? teacher.groups[0].id : 'none';
+    const tg = teacher.gmove && teacher.gmove !== 'none' ? groupById(teacher.gmove) : null;
+    if (teacher.gmove === 'none' || (tg && !tg.archived)) return teacher.gmove;
+    const open = (teacher.groups || []).filter((g) => !g.archived);
+    if (sel === 'none') return open[0] ? open[0].id : 'none';
+    if (sel.archived) return 'none';
     return rosterView(sel) === 'here' ? 'none' : sel.id;
   }
   /* The datetime-local value of an ISO time, in the teacher's time zone. */
@@ -3066,9 +3247,10 @@ const GamePage = (() => {
             <button type="button" class="wr-btn is-small" data-action="game-group-create" data-fid="game-group-create">${esc(t('Create'))}</button>
           </div>
           <ul class="wr-plist" id="wr-glist">
-            ${gs.map((g) => item(g.id, g.name, nStudents(g.members), groupStateChip(g), sel !== 'none' && sel.id === g.id)).join('')}
+            ${gs.filter((g) => !g.archived).map((g) => item(g.id, g.name, nStudents(g.members), groupStateChip(g), sel !== 'none' && sel.id === g.id)).join('')}
             ${item('none', t('No group'), nStudents(none), `<span class="wr-gchip is-free">${esc(t('Always open'))}</span>`, sel === 'none')}
           </ul>
+          ${archivedListHtml(sel)}
         </aside>
         <div class="wr-ficha wr-gpanel" id="wr-gpanel">${groupPanelHtml(sel)}</div>
       </div>`;
@@ -3091,14 +3273,17 @@ const GamePage = (() => {
           <input id="wr-gname" class="wr-input" type="text" maxlength="60" autocomplete="off" value="${esc(g.name)}">
           <button type="button" class="wr-btn is-small is-primary" data-action="game-group-rename-save" data-fid="game-group-rename-save">${esc(t('Save'))}</button>
           <button type="button" class="wr-btn is-small" data-action="game-group-edit-cancel" data-fid="game-group-edit-cancel">${esc(t('Cancel'))}</button></div>`
-      : `<div class="wr-fwho"><h3 class="wr-fname" id="wr-gh" tabindex="-1">${esc(g.name)}</h3><span class="wr-who-e">${esc(nStudents(g.members))}</span></div>
+      : `<div class="wr-fwho"><h3 class="wr-fname" id="wr-gh" tabindex="-1">${esc(g.name)}</h3><span class="wr-who-e">${esc(nStudents(g.members))}</span>
+          ${g.owner ? '' : `<span class="wr-gshared">${esc(t('Shared: made before groups had owners, so every teacher sees it.'))}</span>`}</div>
         <div class="wr-gacts">
           <button type="button" class="wr-btn is-small" data-action="game-group-rename" data-fid="game-group-rename">${esc(t('Rename'))}</button>
+          ${g.archived ? '' : `<button type="button" class="wr-btn is-small" data-action="game-group-archive" data-fid="game-group-archive"${teacher.gbusy ? ' disabled' : ''}>${esc(t('Archive'))}</button>`}
           <button type="button" class="wr-btn is-small" data-action="game-group-delete" data-fid="game-group-delete">${esc(loc(['Delete', 'Borrar']))}</button></div>`;
     const confirm = edit === 'delete'
       ? `<div class="wr-msg is-err wr-gconfirm" role="alert"><p>${esc(t('Delete {name}? Its {n} students stay, in no group, and can play.', { name: g.name, n: g.members }))}</p>
           <p class="wr-id-a"><button type="button" class="wr-btn is-small is-primary" data-action="game-group-delete-yes" data-fid="game-group-delete-yes">${esc(t('Delete the group'))}</button>
           <button type="button" class="wr-btn is-small" data-action="game-group-edit-cancel" data-fid="game-group-edit-cancel">${esc(t('Cancel'))}</button></p></div>` : '';
+    if (st === 'archived') return `<header class="wr-fhead">${head}</header>${confirm}${archivedGateHtml(g)}${rosterHtml(sel)}`;
     const line = st === 'closed'
       ? t('Its students cannot play since {date}. They can still sign in and see their attempts.', { date: fmtDate(g.closes_at) })
       : st === 'scheduled'
@@ -3127,7 +3312,73 @@ const GamePage = (() => {
             ${when}
           </div>
         </section>
+        ${inviteHtml(g, edit)}
         ${rosterHtml(sel)}`;
+  }
+
+  /* ---- Archive and invitations (§19) -----------------------------------------------------------------
+     An archived group is closed for its students whatever its time says, hidden from the main list and kept with
+     its students and attempts; the Archived section lists it with Restore, which puts it back as it was. An open
+     or closed group has an invitation: a link and an 8-character code (big, to project in class), on or off, and
+     New code (confirmed inline) which stops the old link and code at once. */
+
+  /* The Archived (n) section at the foot of the groups list: a disclosure, each group with Restore. */
+  function archivedListHtml(sel) {
+    const arch = (teacher.groups || []).filter((g) => g.archived);
+    if (!arch.length) return '';
+    const open = teacher.garch || (sel !== 'none' && sel.archived);
+    const dis = teacher.gbusy ? ' disabled' : '';
+    return `<div class="wr-garch">
+        <button type="button" class="wr-garch-t" data-action="game-group-archived" data-fid="game-group-archived" aria-expanded="${open}" aria-controls="wr-garch-list">
+          <span class="wr-garch-c" aria-hidden="true"></span>${esc(t('Archived ({n})', { n: arch.length }))}</button>
+        ${open ? `<ul class="wr-plist wr-garch-list" id="wr-garch-list">${arch.map((g) => `<li class="wr-garch-li">
+            <button type="button" class="wr-person wr-gitem" data-action="game-group-pick" data-value="${esc(g.id)}" data-fid="game-group-${esc(g.id)}"${sel !== 'none' && sel.id === g.id ? ' aria-current="true"' : ''}>
+              <span class="wr-person-n">${esc(g.name)}</span><span class="wr-gmeta">${esc(t('{students}, archived on {date}', { students: nStudents(g.members), date: fmtDay(g.archived_at) }))}</span></button>
+            <button type="button" class="wr-btn is-small" data-action="game-group-restore" data-value="${esc(g.id)}" data-fid="game-group-restore-${esc(g.id)}" aria-label="${esc(t('Restore {name}', { name: g.name }))}"${dis}>${esc(t('Restore'))}</button>
+          </li>`).join('')}</ul>` : ''}
+      </div>`;
+  }
+
+  /* The panel of an archived group: the red sign, what archived means, Restore (and what it gives back). */
+  function archivedGateHtml(g) {
+    const back = !g.closes_at ? t('Restoring opens it again.')
+      : Date.parse(g.closes_at) > now() ? t('Restoring keeps its scheduled close on {date}.', { date: fmtDate(g.closes_at) })
+        : t('Restoring keeps it closed, as it was since {date}.', { date: fmtDate(g.closes_at) });
+    const swing = teacher.gturn === g.id;
+    teacher.gturn = null;
+    return `<section class="wr-gate is-closed is-archived" aria-labelledby="wr-gate-t">
+        <p class="wr-sign is-closed${swing ? ' is-swing' : ''}" aria-hidden="true"><span class="wr-sign-w">${esc(t('Closed'))}</span></p>
+        <div class="wr-gate-b">
+          <p class="wr-gate-t" id="wr-gate-t">${esc(t('Archived on {date}. Its students cannot play and its invitation does not work; their attempts and badges are kept.', { date: fmtDate(g.archived_at) }))}</p>
+          <div class="wr-gate-a"><button type="button" class="wr-btn is-primary" data-action="game-group-restore" data-value="${esc(g.id)}" data-fid="game-group-restore"${teacher.gbusy ? ' disabled' : ''}>${esc(t('Restore'))}</button>
+            <span class="wr-gnote-i">${esc(back)}</span></div>
+        </div>
+      </section>`;
+  }
+
+  /* The join link of a code: this site's address, route #/game/unirse/<code>. */
+  const inviteLink = (code) => `${location.origin}${location.pathname}#/game/unirse/${code}`;
+
+  function inviteHtml(g, edit) {
+    const on = !!g.invite_on;
+    const dis = teacher.gbusy ? ' disabled' : '';
+    const confirm = edit === 'newcode'
+      ? `<div class="wr-msg is-err wr-gconfirm" role="alert"><p>${esc(t('Make a new code? The current link and code {code} stop working at once. Students already in the group stay.', { code: prettyCode(g.invite_code) }))}</p>
+          <p class="wr-id-a"><button type="button" class="wr-btn is-small is-primary" data-action="game-group-newcode-yes" data-fid="game-group-newcode-yes"${dis}>${esc(t('Make a new code'))}</button>
+          <button type="button" class="wr-btn is-small" data-action="game-group-edit-cancel" data-fid="game-group-edit-cancel">${esc(t('Cancel'))}</button></p></div>` : '';
+    return `<section class="wr-ginv${on ? '' : ' is-off'}" aria-labelledby="wr-ginv-h">
+        <div class="wr-ginv-top"><h4 class="wr-fatt-t" id="wr-ginv-h">${esc(t('Invite students'))}</h4>
+          <button type="button" class="wr-btn is-small${on ? '' : ' is-primary'}" data-action="game-group-invite" data-value="${on ? 'off' : 'on'}" data-fid="game-group-invite"${dis}>${esc(on ? t('Turn invitations off') : t('Turn invitations on'))}</button></div>
+        ${codeCells(g.invite_code, { big: true, off: !on })}
+        <p class="wr-ginv-t">${esc(on
+    ? t('Students open the link, or choose Join a group with an invitation code under Competitive and type the code. Once signed in, they are in this group.')
+    : t('Invitations are off: the link and the code do not work. Students already in the group stay.'))}</p>
+        ${on ? `<div class="wr-ginv-link"><label class="sr-only" for="wr-ginv-link">${esc(t('Invitation link'))}</label>
+          <input id="wr-ginv-link" class="wr-input" type="text" readonly value="${esc(inviteLink(g.invite_code))}">
+          <button type="button" class="wr-btn is-small" data-action="game-group-copy" data-fid="game-group-copy">${esc(t('Copy link'))}</button></div>` : ''}
+        <p class="wr-ginv-a"><button type="button" class="wr-btn is-small" data-action="game-group-newcode" data-fid="game-group-newcode"${dis}>${esc(t('New code'))}</button></p>
+        ${confirm}
+      </section>`;
   }
 
   function rosterHtml(sel) {
@@ -3138,6 +3389,7 @@ const GamePage = (() => {
     const seg = (k, label) => `<button type="button" class="wr-side-btn" data-action="game-group-view" data-value="${k}" data-fid="game-gview-${k}" aria-pressed="${v === k}">${esc(label)}</button>`;
     const segs = sel === 'none'
       ? `${seg('here', t('No group ({n})', { n: n.here }))}${seg('all', t('Everyone ({n})', { n: n.all }))}`
+      : sel.archived ? seg('here', t('In this group ({n})', { n: n.here }))
       : `${seg('here', t('In this group ({n})', { n: n.here }))}${seg('none', t('No group ({n})', { n: n.none }))}${seg('all', t('Everyone ({n})', { n: n.all }))}`;
     return `<div class="wr-fatt-h"><h4 class="wr-fatt-t">${esc(t('Students'))}</h4>
           <div class="wr-sides is-small" role="group" aria-label="${esc(t('Show'))}">${segs}</div></div>
@@ -3170,7 +3422,7 @@ const GamePage = (() => {
           <span class="wr-gbulk-n" aria-live="polite">${esc(t('{n} selected', { n: picked.length }))}</span>
           <span class="wr-gmove">
             <label for="wr-gmove">${esc(t('Move to'))}</label>
-            <select id="wr-gmove" class="wr-input wr-select-in">${groupOptions(target)}</select>
+            <select id="wr-gmove" class="wr-input wr-select-in">${groupOptions(target, { archived: 'none' })}</select>
             <button type="button" class="wr-btn is-small is-primary" data-action="game-group-move" data-fid="game-group-move"${picked.length && !teacher.gbusy ? '' : ' disabled'}>${esc(picked.length ? t('Move {n} to {group}', { n: picked.length, group: tname }) : t('Move'))}</button>
           </span>
         </div>
@@ -3179,6 +3431,7 @@ const GamePage = (() => {
   function rosterEmpty(sel) {
     if (!studentsOf().length) return t('No students yet.');
     if (teacher.gq.trim()) return t('No account matches.');
+    if (sel !== 'none' && sel.archived) return t('No students in this group.');
     return rosterView(sel) === 'here' && sel !== 'none' ? t('No students in this group yet: show No group and tick the ones to add.') : t('No account matches.');
   }
   /* The roster again (ticks, search, Move target) without re-drawing the page: the focus stays where it was. */
@@ -3200,8 +3453,10 @@ const GamePage = (() => {
     let r;
     try { r = await api(op, body); } catch (e) {
       teacher.gbusy = false;
-      // The server's 'state' here is a name already taken (create, rename): said in the page's words.
-      if (e instanceof CompError && e.code === 'state') { compMsg = t('A group with that name already exists.'); showPage(); announce(compMsg); return null; }
+      // The server's 'state' here is an archived group (§19), or a name already taken (create, rename): said in the
+      // page's words; a 'not-found' or 'forbidden' is a group or account that is no longer this teacher's.
+      if (e instanceof CompError && e.code === 'state') { compMsg = e.reason === 'archived' ? t('This group is archived: restore it first.') : t('A group with that name already exists.'); showPage(); announce(compMsg); return null; }
+      if (e instanceof CompError && (e.code === 'not-found' || e.code === 'forbidden')) { compMsg = t('That group or account is not in your groups any more: refresh the list.'); showPage(); announce(compMsg); return null; }
       onCompError(e);
       return null;
     }
@@ -3282,6 +3537,54 @@ const GamePage = (() => {
     const r = await groupAssign(ids, target);
     if (r) { focusFid('game-group-move'); announce(t('{n} moved to {group}.', { n: (r.moved || []).length, group: name })); }
   }
+  /* Archive (true) or restore (false) a group; it stays on screen, so the sign shows what changed. */
+  async function groupArchive(on, id) {
+    const g = id ? groupById(id) : groupSel();
+    if (!g || g === 'none') return;
+    const wasClosed = groupState(g) === 'closed';
+    const r = await groupCall('t-group-update', { id: g.id, archived: on }, (x) => {
+      teacher.gedit = null; teacher.gsel = g.id; teacher.gview = null; teacher.gmove = null; teacher.gpick.clear();
+      if (on) teacher.garch = true;
+      const ng = (x.groups || []).find((y) => y.id === g.id);
+      if (on ? !wasClosed : ng && groupState(ng) !== 'closed') teacher.gturn = g.id;
+    });
+    if (!r) return;
+    focusFid(on ? 'game-group-restore' : 'game-group-archive');
+    announce(on ? t('{name} is archived: its students cannot play. It is listed under Archived.', { name: g.name }) : t('{name} is restored.', { name: g.name }));
+  }
+  async function groupInvite(on) {
+    const g = groupSel();
+    if (g === 'none') return;
+    const r = await groupCall('t-group-update', { id: g.id, inviteOn: on });
+    if (!r) return;
+    focusFid('game-group-invite');
+    announce(on ? t('Invitations to {name} are on.', { name: g.name }) : t('Invitations to {name} are off: the link and the code do not work.', { name: g.name }));
+  }
+  async function groupNewCode() {
+    const g = groupSel();
+    if (g === 'none') return;
+    const r = await groupCall('t-group-update', { id: g.id, newCode: true }, () => { teacher.gedit = null; });
+    if (!r) return;
+    const ng = groupById(g.id);
+    focusFid('game-group-newcode');
+    announce(t('New code {code}: the old link and code no longer work.', { code: ng ? ng.invite_code.split('').join(' ') : '' }));
+  }
+  async function groupCopy(btn) {
+    const el = document.getElementById('wr-ginv-link');
+    if (!el) return;
+    let ok = false;
+    try { await navigator.clipboard.writeText(el.value); ok = true; } catch (e) {
+      el.focus(); el.select();
+      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    }
+    announce(ok ? t('Link copied.') : t('Select the link and copy it.'));
+    if (ok && btn) {
+      btn.textContent = t('Copied');
+      setTimeout(() => { if (btn.isConnected) btn.textContent = t('Copy link'); }, 2000);
+    }
+  }
+  /* Where the focus goes back after an inline confirmation closes. */
+  const editBack = (kind) => (kind === 'newcode' ? 'game-group-newcode' : kind === 'delete' ? 'game-group-delete' : 'game-group-rename');
 
   /* Test: a server attempt of any mode, marked test (never a badge), with jump and force. */
   async function testStart(m) {
@@ -3408,7 +3711,22 @@ const GamePage = (() => {
       case 'game-group-rename-save': return groupRename();
       case 'game-group-delete': { const g = groupSel(); if (g !== 'none') { teacher.gedit = { id: g.id, kind: 'delete' }; showPage(); focusFid('game-group-edit-cancel'); } break; }
       case 'game-group-delete-yes': return groupDelete();
-      case 'game-group-edit-cancel': teacher.gedit = null; showPage(); focusFid('game-group-rename'); break;
+      case 'game-group-edit-cancel': { const k = teacher.gedit && teacher.gedit.kind; teacher.gedit = null; showPage(); focusFid(editBack(k)); break; }
+      case 'game-group-archive': return groupArchive(true);
+      case 'game-group-restore': return groupArchive(false, el.dataset.value);
+      case 'game-group-archived':
+        teacher.garch = el.getAttribute('aria-expanded') !== 'true';
+        if (!teacher.garch && groupSel() !== 'none' && groupSel().archived) teacher.gsel = null;
+        showPage();
+        focusFid('game-group-archived');
+        break;
+      case 'game-group-invite': return groupInvite(el.dataset.value === 'on');
+      case 'game-group-newcode': { const g = groupSel(); if (g !== 'none') { teacher.gedit = { id: g.id, kind: 'newcode' }; showPage(); focusFid('game-group-edit-cancel'); } break; }
+      case 'game-group-newcode-yes': return groupNewCode();
+      case 'game-group-copy': return groupCopy(el);
+      case 'game-join-go': joinGo(); break;
+      case 'game-join-other': joinStore.clear(); join = { busy: false, err: null }; showPage(); focusField('wr-join-code'); break;
+      case 'game-join-retry': join = { busy: false, err: null }; showPage(); joinMaybe(); break;
       case 'game-group-view':
         if (['here', 'none', 'all'].includes(el.dataset.value)) { teacher.gview = el.dataset.value; teacher.gmove = null; }
         showPage();
@@ -3502,7 +3820,7 @@ const GamePage = (() => {
     if (view === 'teacher' && e.key === 'Escape' && !dialog) {
       const menu = document.getElementById('wr-export');
       if (menu && menu.open) { e.preventDefault(); menu.open = false; focusFid('game-teacher-export'); return; }
-      if (teacher.gedit) { e.preventDefault(); teacher.gedit = null; showPage(); focusFid('game-group-rename'); return; }
+      if (teacher.gedit) { e.preventDefault(); const k = teacher.gedit.kind; teacher.gedit = null; showPage(); focusFid(editBack(k)); return; }
       if (teacher.detail) { e.preventDefault(); teacherClose(); return; }
       if (teacher.oral) { e.preventDefault(); teacherOralClose(); return; }
     }
@@ -3510,6 +3828,7 @@ const GamePage = (() => {
     if (e.key === 'Enter' && e.target.id === 'wr-login-email') { e.preventDefault(); if (!busy) guard(loginSend); return; }
     if (e.key === 'Enter' && e.target.id === 'wr-login-code') { e.preventDefault(); if (!busy) guard(loginVerify); return; }
     if (e.key === 'Enter' && e.target.id === 'wr-name') { e.preventDefault(); if (!busy) guard(saveName); return; }
+    if (e.key === 'Enter' && e.target.id === 'wr-join-code') { e.preventDefault(); guard(joinGo); return; }
     if (e.key === 'Enter' && e.target.id === 'wr-gnew') { e.preventDefault(); guard(groupCreate); return; }
     if (e.key === 'Enter' && e.target.id === 'wr-gname') { e.preventDefault(); guard(groupRename); return; }
     if (e.key === 'Enter' && e.target.id === 'wr-gwhen') { e.preventDefault(); guard(() => groupGate('schedule')); return; }
