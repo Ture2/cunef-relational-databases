@@ -1,7 +1,7 @@
 // Query for a Million, competitive side: the API (docs/game-quiz.md §15.3).
 //   POST /functions/v1/comp   Authorization: Bearer <the user's access token>   body { op, ... }
 // Every response is JSON with `serverTime`; errors are { error: { code, message } } with code auth | domain |
-// limit | expired | not-found | forbidden | closed | state | bad-request | server.
+// limit | expired | not-found | forbidden | closed | state | bad-request | server; some carry a `reason` too (join, §19).
 // The database is reached with the service role (RLS denies the API roles everything); the grading engine is
 // ../_shared/engine.js on sql.js, with byte-for-byte copies of js/oracle-dialect.js and js/game-core.js.
 // deno-lint-ignore-file no-explicit-any
@@ -16,6 +16,8 @@ const MAX_SQL = 20000;           // characters
 // One account per mailbox: plain addresses only (no +tags). The same rule as the auth hook and the page.
 const EMAIL_RULE = /^[a-z0-9._-]+@cunef\.edu$/;
 const AMR_OK = ['otp', 'magiclink'];   // sessions from the email code (or link); never a password
+const JOIN_MAX = 10;             // join (§19): at most 10 tries per student every 10 minutes (counted in the database)
+const JOIN_WINDOW_S = 600;
 
 const URL_ = Deno.env.get('SUPABASE_URL') ?? '';
 const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -30,9 +32,10 @@ const HTTP: Record<string, number> = { auth: 401, domain: 403, forbidden: 403, c
 
 class ApiError extends Error {
   code: string;
-  constructor(code: string, message: string) { super(message); this.code = code; }
+  reason: string | null;
+  constructor(code: string, message: string, reason: string | null = null) { super(message); this.code = code; this.reason = reason; }
 }
-const fail = (code: string, message: string): never => { throw new ApiError(code, message); };
+const fail = (code: string, message: string, reason: string | null = null): never => { throw new ApiError(code, message, reason); };
 const json = (body: any, status = 200) => new Response(JSON.stringify({ ...body, serverTime: new Date().toISOString() }), {
   status, headers: { ...CORS, 'Content-Type': 'application/json' },
 });
@@ -165,13 +168,15 @@ async function passFrom(a: any, sql: string, extra: any = {}) {
 /* A group is closed once its closes_at has passed (null = open). */
 const isClosed = (closesAt: string | null | undefined, at = Date.now()) => !!closesAt && Date.parse(closesAt) <= at;
 
-/* The student's access: { open, group: { id, name } | null, closesAt }. Teachers and students in no group are
-   always open; closesAt in the future is a scheduled close the page announces. */
+/* The student's access: { open, group: { id, name } | null, closesAt, archived }. Teachers and students in no group
+   are always open; closesAt in the future is a scheduled close the page announces. An archived group (§19) is
+   closed whatever its closes_at says; closesAt is then the moment it closed (its past closes_at, or the archiving). */
 async function accessOf(me: any) {
-  if (me.role === 'teacher' || !me.group_id) return { open: true, group: null, closesAt: null };
-  const g = must(await db.from('comp_groups').select('id, name, closes_at').eq('id', me.group_id).maybeSingle(), 'group');
-  if (!g) return { open: true, group: null, closesAt: null };
-  return { open: !isClosed(g.closes_at), group: { id: g.id, name: g.name }, closesAt: g.closes_at };
+  if (me.role === 'teacher' || !me.group_id) return { open: true, group: null, closesAt: null, archived: false };
+  const g = must(await db.from('comp_groups').select('id, name, closes_at, archived_at').eq('id', me.group_id).maybeSingle(), 'group');
+  if (!g) return { open: true, group: null, closesAt: null, archived: false };
+  if (g.archived_at) return { open: false, group: { id: g.id, name: g.name }, closesAt: isClosed(g.closes_at) ? g.closes_at : g.archived_at, archived: true };
+  return { open: !isClosed(g.closes_at), group: { id: g.id, name: g.name }, closesAt: g.closes_at, archived: false };
 }
 /* Every operation that starts, shows or changes an attempt calls this first. */
 async function gate(me: any) {
@@ -382,6 +387,26 @@ async function opMyStats(me: any) {
   return { modes, attempts };
 }
 
+/* Joining a group with its invite code (§19): the link #/game/unirse/<code>, after sign-in. One database call
+   (comp_join) counts the try, finds the group and moves the student in, atomically. Refusals carry a `reason`:
+   unknown (no such code), off (invitations off, or the group archived), other-group (already in another group:
+   only the teacher moves them), join-limit (too many tries). None of them names a group. A closed group can be
+   joined: the student then sees the closed screen. */
+async function opJoin(me: any, body: any) {
+  if (typeof body.code !== 'string' || !body.code.trim() || body.code.length > 40) fail('bad-request', 'code is missing.');
+  const r = must(await db.rpc('comp_join', { p_user: me.user_id, p_code: body.code, p_max: JOIN_MAX, p_window_s: JOIN_WINDOW_S }), 'comp_join');
+  if (r.error === 'limit') fail('limit', 'Too many tries with invitation codes: wait a few minutes and try again.', 'join-limit');
+  if (r.error === 'teacher') fail('forbidden', 'Teachers do not join groups.', 'teacher');
+  if (r.error === 'unknown') fail('not-found', 'No group has this invitation code.', 'unknown');
+  if (r.error === 'off') fail('not-found', 'This invitation is not open now.', 'off');
+  if (r.error === 'other-group') fail('state', 'You are already in another group: only your teacher can move you.', 'other-group');
+  if (!r.group) fail('server', 'The group could not be joined.');
+  return {
+    joined: { group: { id: r.group.id, name: r.group.name }, owner: r.owner || null, already: !!r.already },
+    access: await accessOf({ ...me, group_id: r.group.id }),
+  };
+}
+
 /* ---- Teacher operations ----------------------------------------------------------------------- */
 
 /* Every row of a query, page by page: the hosted API returns at most 1000 rows per request. build() must give a
@@ -395,18 +420,51 @@ async function fetchAll(label: string, build: () => any, page = 1000) {
   }
 }
 
-/* Everything the teacher's views and exports need: profiles, attempts (real and test), badges, answers. */
-async function teacherData(answerCols: string) {
-  const profiles = await fetchAll('profiles', () => db.from('profiles').select('user_id, email, name, role, group_id, created_at').order('email').order('user_id'));
-  const atts = await fetchAll('attempts', () => db.from('attempts').select('id, user_id, mode, db, status, level, prize, used, test, started_at, deadline, finished_at').order('started_at').order('id'));
-  const badges = await fetchAll('badges', () => db.from('badges').select('user_id, mode, earned_at, attempt_id').order('user_id').order('mode'));
-  const answers = await fetchAll('answers', () => db.from('answers').select(answerCols).order('id'));
-  const groups = must(await db.from('comp_groups').select('id, name, closes_at, created_at').order('name'), 'groups');
-  return { profiles, atts, badges, answers, groups };
+/* ---- Owners (§19): what a teacher sees -------------------------------------------------------------
+   A teacher's groups are their own and those with no owner (made before §19 when there were several teachers). A
+   teacher sees their own account (and its test attempts), the students of their groups and the students in no
+   group (so they can add newcomers by hand); never other teachers, nor the students of another teacher's groups. */
+const GROUP_COLS = 'id, name, closes_at, created_at, owner_id, archived_at, invite_code, invite_on';
+const mineGroup = (me: any, g: any) => !!g && (!g.owner_id || g.owner_id === me.user_id);
+function scopeOf(me: any, groups: any[], profiles: any[]) {
+  const gs = groups.filter((g: any) => mineGroup(me, g));
+  const gids = new Set(gs.map((g: any) => g.id));
+  const seen = profiles.filter((p: any) => p.user_id === me.user_id || (p.role !== 'teacher' && (!p.group_id || gids.has(p.group_id))));
+  return { groups: gs, profiles: seen, ids: new Set(seen.map((p: any) => p.user_id)) };
+}
+/* May this teacher see this account (and its attempts, oral check, CSV rows)? */
+async function canSee(me: any, userId: string) {
+  if (userId === me.user_id) return true;
+  const p = must(await db.from('profiles').select('role, group_id').eq('user_id', userId).maybeSingle(), 'profile');
+  if (!p || p.role === 'teacher') return false;
+  if (!p.group_id) return true;
+  const g = must(await db.from('comp_groups').select('owner_id').eq('id', p.group_id).maybeSingle(), 'group');
+  return !g || mineGroup(me, g);
+}
+/* A group this teacher manages, or not-found (another teacher's group is never confirmed to exist). */
+async function myGroup(me: any, id: any) {
+  if (typeof id !== 'string' || !UUID.test(id)) fail('bad-request', 'id is missing or malformed.');
+  const g = must(await db.from('comp_groups').select(GROUP_COLS).eq('id', id).maybeSingle(), 'group');
+  if (!mineGroup(me, g)) fail('not-found', 'No such group.');
+  return g;
 }
 
-async function opTList() {
-  const { profiles, atts, badges, answers, groups } = await teacherData('attempt_id, ok, answered_at');
+/* Everything the teacher's views and exports need, within what this teacher sees: profiles, attempts (real and
+   test), badges, answers, groups; allProfiles names the groups' owners. */
+async function teacherData(me: any, answerCols: string) {
+  const allProfiles = await fetchAll('profiles', () => db.from('profiles').select('user_id, email, name, role, group_id, created_at').order('email').order('user_id'));
+  const allGroups = must(await db.from('comp_groups').select(GROUP_COLS).order('name'), 'groups');
+  const { groups, profiles, ids } = scopeOf(me, allGroups, allProfiles);
+  const atts = (await fetchAll('attempts', () => db.from('attempts').select('id, user_id, mode, db, status, level, prize, used, test, started_at, deadline, finished_at').order('started_at').order('id')))
+    .filter((a: any) => ids.has(a.user_id));
+  const badges = (await fetchAll('badges', () => db.from('badges').select('user_id, mode, earned_at, attempt_id').order('user_id').order('mode'))).filter((b: any) => ids.has(b.user_id));
+  const attIds = new Set(atts.map((a: any) => a.id));
+  const answers = (await fetchAll('answers', () => db.from('answers').select(answerCols).order('id'))).filter((x: any) => attIds.has(x.attempt_id));
+  return { profiles, atts, badges, answers, groups, allProfiles };
+}
+
+async function opTList(me: any) {
+  const { profiles, atts, badges, answers, groups, allProfiles } = await teacherData(me, 'attempt_id, ok, answered_at');
   const byUser = new Map(profiles.map((p: any) => [p.user_id, p]));
   const students = profiles.map((p: any) => {
     const mine = atts.filter((a: any) => a.user_id === p.user_id);
@@ -440,20 +498,29 @@ async function opTList() {
       started_at: a.started_at, deadline: a.deadline, finished_at: a.finished_at,
     };
   });
-  return { students, attempts, groups: groupsOut(groups, profiles) };
+  return { students, attempts, groups: groupsOut(me, groups, profiles, allProfiles) };
 }
 
-/* The groups for the panel: each with its members (students only), whether it is closed now and its closes_at. */
-function groupsOut(groups: any[], profiles: any[]) {
-  return groups.map((g: any) => ({
-    id: g.id, name: g.name, closes_at: g.closes_at, closed: isClosed(g.closes_at), created_at: g.created_at,
-    members: profiles.filter((p: any) => p.group_id === g.id && p.role !== 'teacher').length,
-  }));
+/* The groups for the panel: each with its members (students only), whether it is closed now (archived counts as
+   closed), its closes_at, archive, invitation (code and on/off) and owner (§19). */
+function groupsOut(me: any, groups: any[], profiles: any[], allProfiles: any[] = profiles) {
+  const byUser = new Map(allProfiles.map((p: any) => [p.user_id, p]));
+  return groups.map((g: any) => {
+    const o: any = g.owner_id ? byUser.get(g.owner_id) : null;
+    return {
+      id: g.id, name: g.name, closes_at: g.closes_at, closed: !!g.archived_at || isClosed(g.closes_at), created_at: g.created_at,
+      archived: !!g.archived_at, archived_at: g.archived_at || null, invite_code: g.invite_code, invite_on: !!g.invite_on,
+      owner: o ? { id: o.user_id, name: o.name || o.email } : null, mine: g.owner_id === me.user_id,
+      members: profiles.filter((p: any) => p.group_id === g.id && p.role !== 'teacher').length,
+    };
+  });
 }
 
-async function opTAttempt(body: any) {
+async function opTAttempt(me: any, body: any) {
   const B = await bank();
-  const a = await expireIfDue(await loadAttempt(body.attemptId, null, { anyOwner: true }));
+  const a0 = await loadAttempt(body.attemptId, null, { anyOwner: true });
+  if (!(await canSee(me, a0.user_id))) fail('not-found', 'No such attempt.');
+  const a = await expireIfDue(a0);
   const p = must(await db.from('profiles').select('email, name').eq('user_id', a.user_id).single(), 'profile');
   const answers = await answersOf(a.id);
   const questions = a.ids.map((id: string, i: number) => {
@@ -474,9 +541,10 @@ async function opTAttempt(body: any) {
   };
 }
 
-async function opTOral(body: any) {
+async function opTOral(me: any, body: any) {
   const B = await bank();
-  if (typeof body.userId !== 'string') fail('bad-request', 'userId is missing.');
+  if (typeof body.userId !== 'string' || !UUID.test(body.userId)) fail('bad-request', 'userId is missing.');
+  if (!(await canSee(me, body.userId))) fail('not-found', 'No such account.');
   const badges = must(await db.from('badges').select('attempt_id, mode').eq('user_id', body.userId), 'badges');
   if (!badges.some((b: any) => b.attempt_id)) return { picks: [] };   // none, or purged
   const rows = must(await db.from('answers').select('attempt_id, level, question_id, sql, flags, answered_at').in('attempt_id', badges.map((b: any) => b.attempt_id).filter(Boolean)).eq('ok', true), 'answers');
@@ -502,9 +570,9 @@ const minutesBetween = (a: string | null, b: string | null) => (a && b ? Math.ro
 
 /* kind 'summary' (default): one line per account (students first, then teachers), the badges and the attempts per
    mode. kind 'answers': every answer of every attempt (real and test), with its attempt and its owner. */
-async function opTCsv(body: any = {}) {
+async function opTCsv(me: any, body: any = {}) {
   if (body.kind === 'answers') {
-    const { profiles, atts, badges, answers, groups } = await teacherData('id, attempt_id, level, question_id, sql, ok, reason, shown_at, answered_at, tele, flags, version');
+    const { profiles, atts, badges, answers, groups } = await teacherData(me, 'id, attempt_id, level, question_id, sql, ok, reason, shown_at, answered_at, tele, flags, version');
     const byUser = new Map(profiles.map((p: any) => [p.user_id, p]));
     const gname = new Map(groups.map((g: any) => [g.id, g.name]));
     const badgeOf = new Set(badges.map((b: any) => b.attempt_id));
@@ -528,7 +596,7 @@ async function opTCsv(body: any = {}) {
     }
     return { csv: csvOf(rows) };
   }
-  const { students, groups } = await opTList();
+  const { students, groups } = await opTList(me);
   const gname = new Map(groups.map((g: any) => [g.id, g.name]));
   const rows: any[][] = [['email', 'name', 'role', ...MODES.flatMap((m) => [`${m}_badge`, `${m}_attempts`, `${m}_best_rung`, `${m}_tests`]), 'badges', 'all_five', 'group']];
   const ordered = [...students.filter((s: any) => s.role !== 'teacher'), ...students.filter((s: any) => s.role === 'teacher')];
@@ -539,7 +607,8 @@ async function opTCsv(body: any = {}) {
   return { csv: csvOf(rows) };
 }
 
-/* ---- Groups (§17): create, rename, open and close (now or at a set time), delete, put students in them ---- */
+/* ---- Groups (§17, §19): create, rename, open and close (now or at a set time), archive, invitations, delete, put
+   students in them. Every op works on this teacher's groups only (myGroup: another teacher's group is not-found). */
 
 const UUID = /^[0-9a-f-]{36}$/i;
 function groupName(v: any) {
@@ -547,26 +616,54 @@ function groupName(v: any) {
   if (!name || name.length > 60) fail('bad-request', 'A group name has 1 to 60 characters.');
   return name;
 }
-const nameTaken = (e: any) => e && (e.code === '23505' || /duplicate key/i.test(String(e.message || '')));
-async function groupsNow() {
-  const profiles = await fetchAll('profiles', () => db.from('profiles').select('user_id, role, group_id').order('user_id'));
-  const groups = must(await db.from('comp_groups').select('id, name, closes_at, created_at').order('name'), 'groups');
-  return { groups: groupsOut(groups, profiles) };
+const dup = (e: any) => e && (e.code === '23505' || /duplicate key/i.test(String(e.message || '')));
+const codeTaken = (e: any) => dup(e) && /invite_code/.test(String(e.message || '') + String(e.details || ''));
+const nameTaken = (e: any) => dup(e) && !codeTaken(e);
+// The invite code: 8 characters without look-alikes (no 0 O 1 I L), as public.comp_invite_code() in SQL.
+const CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function newInviteCode() {
+  let out = '';
+  while (out.length < 8) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) if (b < 248 && out.length < 8) out += CODE_ABC[b % 31];
+  }
+  return out;
+}
+async function groupsNow(me: any) {
+  const profiles = await fetchAll('profiles', () => db.from('profiles').select('user_id, email, name, role, group_id').order('user_id'));
+  const groups = must(await db.from('comp_groups').select(GROUP_COLS).order('name'), 'groups');
+  const sc = scopeOf(me, groups, profiles);
+  return { groups: groupsOut(me, sc.groups, sc.profiles, profiles) };
 }
 
-async function opTGroupCreate(body: any) {
+async function opTGroupCreate(me: any, body: any) {
   const name = groupName(body.name);
-  const r = await db.from('comp_groups').insert({ name }).select('id').single();
+  // The code comes from the column's default; a collision (31^8 codes) is tried again with a new one.
+  let r: any;
+  for (let i = 0; i < 4; i++) {
+    r = await db.from('comp_groups').insert({ name, owner_id: me.user_id, ...(i ? { invite_code: newInviteCode() } : {}) }).select('id').single();
+    if (!r.error || !codeTaken(r.error)) break;
+  }
   if (r.error) { if (nameTaken(r.error)) fail('state', 'A group with that name already exists.'); must(r, 'group insert'); }
-  return { id: r.data.id, ...(await groupsNow()) };
+  return { id: r.data.id, ...(await groupsNow(me)) };
 }
 
-/* body { id, name?, closesAt? }: closesAt null = open now; 'now' = closed now; an ISO time in the future = closes
-   then. A time in the past is refused (use 'now'), so a typo cannot close a group by surprise. */
-async function opTGroupUpdate(body: any) {
-  if (typeof body.id !== 'string' || !UUID.test(body.id)) fail('bad-request', 'id is missing or malformed.');
+/* body { id, name?, closesAt?, archived?, inviteOn?, newCode? }:
+   - closesAt null = open now; 'now' = closed now; an ISO time in the future = closes then. A time in the past is
+     refused (use 'now'), so a typo cannot close a group by surprise.
+   - archived true = archive (closed and hidden, data kept); false = restore, with closes_at as it was.
+   - inviteOn true / false turns the invitation on or off; newCode true replaces the code (the old one stops working).
+   An archived group takes only a rename, a restore or a delete. */
+async function opTGroupUpdate(me: any, body: any) {
+  const g = await myGroup(me, body.id);
   const patch: any = {};
   if (body.name !== undefined) patch.name = groupName(body.name);
+  if (body.archived !== undefined) {
+    if (typeof body.archived !== 'boolean') fail('bad-request', 'archived must be true or false.');
+    patch.archived_at = body.archived ? (g.archived_at || new Date().toISOString()) : null;
+  }
+  const archived = patch.archived_at !== undefined ? !!patch.archived_at : !!g.archived_at;
+  const gateOps = body.closesAt !== undefined || body.inviteOn !== undefined || body.newCode !== undefined;
+  if (archived && gateOps) fail('state', 'This group is archived: restore it first.', 'archived');
   if (body.closesAt !== undefined) {
     if (body.closesAt === null) patch.closes_at = null;
     else if (body.closesAt === 'now') patch.closes_at = new Date().toISOString();
@@ -577,33 +674,47 @@ async function opTGroupUpdate(body: any) {
       patch.closes_at = new Date(at).toISOString();
     }
   }
-  if (!Object.keys(patch).length) fail('bad-request', 'Nothing to change.');
-  const r = await db.from('comp_groups').update(patch).eq('id', body.id).select('id');
+  if (body.inviteOn !== undefined) {
+    if (typeof body.inviteOn !== 'boolean') fail('bad-request', 'inviteOn must be true or false.');
+    patch.invite_on = body.inviteOn;
+  }
+  if (body.newCode !== undefined && body.newCode !== true) fail('bad-request', 'newCode must be true.');
+  if (!Object.keys(patch).length && body.newCode !== true) fail('bad-request', 'Nothing to change.');
+  let r: any;
+  for (let i = 0; i < 4; i++) {
+    r = await db.from('comp_groups').update({ ...patch, ...(body.newCode === true ? { invite_code: newInviteCode() } : {}) }).eq('id', g.id).select('id');
+    if (!r.error || !codeTaken(r.error)) break;
+  }
   if (r.error) { if (nameTaken(r.error)) fail('state', 'A group with that name already exists.'); must(r, 'group update'); }
   if (!r.data.length) fail('not-found', 'No such group.');
-  return groupsNow();
+  return groupsNow(me);
 }
 
-async function opTGroupDelete(body: any) {
-  if (typeof body.id !== 'string' || !UUID.test(body.id)) fail('bad-request', 'id is missing or malformed.');
-  const r = must(await db.from('comp_groups').delete().eq('id', body.id).select('id'), 'group delete');
+async function opTGroupDelete(me: any, body: any) {
+  const g = await myGroup(me, body.id);
+  const r = must(await db.from('comp_groups').delete().eq('id', g.id).select('id'), 'group delete');
   if (!r.length) fail('not-found', 'No such group.');
-  return groupsNow();   // its students are in no group now (on delete set null)
+  return groupsNow(me);   // its students are in no group now (on delete set null)
 }
 
-/* body { groupId: uuid | null, userIds: [uuid] }: those students move to the group (null = no group). Teachers are
-   left as they are: they are never closed out. */
-async function opTGroupAssign(body: any) {
+/* body { groupId: uuid | null, userIds: [uuid] }: those students move to the group (null = no group). The group must
+   be this teacher's and not archived; every account must be one this teacher sees (else nothing moves: forbidden).
+   Teachers are left as they are: they are never closed out. */
+async function opTGroupAssign(me: any, body: any) {
   const ids = Array.isArray(body.userIds) ? body.userIds : null;
   if (!ids || !ids.length || ids.length > 2000 || !ids.every((x: any) => typeof x === 'string' && UUID.test(x))) fail('bad-request', 'userIds must list 1 to 2000 accounts.');
   const gid = body.groupId === null ? null : body.groupId;
   if (gid !== null) {
     if (typeof gid !== 'string' || !UUID.test(gid)) fail('bad-request', 'groupId is malformed.');
-    const g = must(await db.from('comp_groups').select('id').eq('id', gid).maybeSingle(), 'group');
-    if (!g) fail('not-found', 'No such group.');
+    const g = await myGroup(me, gid);
+    if (g.archived_at) fail('state', 'This group is archived: restore it before adding students.', 'archived');
   }
+  const profiles = await fetchAll('profiles', () => db.from('profiles').select('user_id, role, group_id').order('user_id'));
+  const groups = must(await db.from('comp_groups').select('id, owner_id').order('id'), 'groups');
+  const sc = scopeOf(me, groups, profiles);
+  if (!ids.every((x: string) => sc.ids.has(x))) fail('forbidden', 'Some of these accounts are not in your groups: refresh the list.');
   const moved = must(await db.from('profiles').update({ group_id: gid }).in('user_id', ids).neq('role', 'teacher').select('user_id'), 'profiles update');
-  return { moved: moved.map((x: any) => x.user_id), ...(await groupsNow()) };
+  return { moved: moved.map((x: any) => x.user_id), ...(await groupsNow(me)) };
 }
 
 async function testAttempt(me: any, body: any) {
@@ -677,10 +788,12 @@ const gated = (fn: (me: any, body: any) => Promise<any>) => async (me: any, body
 const STUDENT_OPS: Record<string, (me: any, body: any) => Promise<any>> = {
   status: (me) => opStatus(me), 'my-stats': (me) => opMyStats(me),
   start: gated(opStart), current: gated(opCurrent), submit: gated(opSubmit), rescue: gated(opRescue), lifeline: gated(opLifeline), walk: gated(opWalk),
+  join: (me, b) => opJoin(me, b),   // not gated: a closed group can be joined (§19)
 };
 const TEACHER_OPS: Record<string, (me: any, body: any) => Promise<any>> = {
-  't-list': () => opTList(), 't-attempt': (_me, b) => opTAttempt(b), 't-oral': (_me, b) => opTOral(b), 't-csv': (_me, b) => opTCsv(b), 't-jump': opTJump, 't-force': opTForce,
-  't-group-create': (_me, b) => opTGroupCreate(b), 't-group-update': (_me, b) => opTGroupUpdate(b), 't-group-delete': (_me, b) => opTGroupDelete(b), 't-group-assign': (_me, b) => opTGroupAssign(b),
+  // Every teacher op is scoped to what this teacher sees (§19): their groups, their students, their own account.
+  't-list': (me) => opTList(me), 't-attempt': opTAttempt, 't-oral': opTOral, 't-csv': opTCsv, 't-jump': opTJump, 't-force': opTForce,
+  't-group-create': opTGroupCreate, 't-group-update': opTGroupUpdate, 't-group-delete': opTGroupDelete, 't-group-assign': opTGroupAssign,
 };
 
 Deno.serve(async (req) => {
@@ -698,7 +811,7 @@ Deno.serve(async (req) => {
     }
     fail('bad-request', `Unknown op ${body.op}.`);
   } catch (e) {
-    if (e instanceof ApiError) return json({ error: { code: e.code, message: e.message } }, HTTP[e.code] || 400);
+    if (e instanceof ApiError) return json({ error: { code: e.code, message: e.message, ...(e.reason ? { reason: e.reason } : {}) } }, HTTP[e.code] || 400);
     console.error(e);
     return json({ error: { code: 'server', message: 'The server failed. Try again in a moment.' } }, 500);
   }
