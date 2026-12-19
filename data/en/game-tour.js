@@ -46,7 +46,7 @@
     },
     modes: {
       title: 'Six ways to play',
-      lead: 'Choose a mode on the first screen. Each one is its own 15-rung game, with its own best prize.',
+      lead: 'Choose a mode, and in Study a **Difficulty**: **Progressive** climbs from easy to hard; **Easy**, **Medium** or **Hard** keep all 15 rungs at one level. Each keeps its own best prize.',
       kinds: {
         select: 'Answer with a `SELECT`: show the rows the question asks for.',
         insert: 'Add rows with `INSERT`. **Run** shows the new rows in green.',

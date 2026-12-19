@@ -669,6 +669,46 @@ a.wr-tile.is-mixed:hover { background: #ffe27a; }
 .wr-side-btn[aria-pressed="true"] { background: var(--wr-cab-ink); color: var(--wr-marquee); }
 .wr-side-btn:focus-visible { position: relative; z-index: 1; }
 
+/* ---- Difficulty in study mode (docs/game-quiz.md §18) ----------------------------------------
+   A second switch beside Study | Competitive, the same segmented shape. Each choice carries a three-bar
+   meter in the band colours (progressive: all three, rising), and one line says what the ladder holds. */
+.wr-select-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 32px; margin: 0 0 18px; }
+.wr-select-bar .wr-sides { margin: 0; }
+.wr-diff { display: grid; grid-template-columns: auto minmax(0, auto); align-items: center; gap: 8px 12px; min-width: 0; }
+.wr-diff-k { color: var(--wr-ink); font: 700 .85rem/1 var(--wr-display); letter-spacing: .01em; }
+.wr-diff-seg { display: inline-flex; box-shadow: 0 0 0 2px var(--wr-control); }
+.wr-diff-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 42px; margin: 0; padding: 8px 14px;
+  border: 0; border-radius: 0; background: var(--wr-panel); color: var(--wr-ink); cursor: pointer;
+  font: 400 .85rem/1 var(--wr-display); letter-spacing: .01em;
+}
+.wr-diff-btn + .wr-diff-btn { box-shadow: -2px 0 0 0 var(--wr-control); }
+.wr-diff-btn:hover { background: var(--wr-hover); }
+.wr-diff-btn[aria-pressed="true"] { background: var(--wr-cab-ink); color: var(--wr-marquee); }
+.wr-diff-btn:focus-visible { position: relative; z-index: 1; }
+.wr-diff-meter { width: 17px; height: 12px; flex: none; shape-rendering: crispEdges; }
+.wr-diff-meter rect { stroke: var(--wr-ink); stroke-width: 1; }
+.wr-diff-meter .is-off { fill: none; stroke: var(--wr-muted); stroke-dasharray: 1 1; }
+.wr-diff-meter .is-easy { fill: var(--wr-ok); }
+.wr-diff-meter .is-medium { fill: var(--wr-coin); }
+.wr-diff-meter .is-hard { fill: var(--wr-p2); }
+/* On the pressed (ink) button the bars keep their colours, lit up; the empty slots stay visible. */
+.wr-diff-btn[aria-pressed="true"] .wr-diff-meter rect { stroke: var(--wr-marquee); }
+.wr-diff-btn[aria-pressed="true"] .wr-diff-meter .is-off { stroke: var(--wr-marquee); opacity: .6; }
+.wr-diff-btn[aria-pressed="true"] .wr-diff-meter .is-easy { fill: var(--wr-flash); }
+.wr-diff-btn[aria-pressed="true"] .wr-diff-meter .is-hard { fill: #ff6377; }
+.wr-diff-hint { grid-column: 2; margin: 0; color: var(--wr-muted); font: .88rem/1.4 var(--sans); }
+@media (max-width: 719px) {
+  .wr-select-bar { flex-direction: column; align-items: stretch; gap: 14px; }
+  .wr-diff { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  /* Four choices in a 2 × 2 grid: the ink shows through the 2px gaps as the dividers. */
+  .wr-diff-seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; background: var(--wr-control); border: 2px solid var(--wr-control); box-shadow: none; }
+  .wr-diff-btn + .wr-diff-btn { box-shadow: none; }
+  .wr-diff-btn { padding: 8px 10px; }
+  .wr-diff-hint { grid-column: 1; }
+}
+
 /* Who plays */
 .wr-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 16px; }
 .wr-who-n { font: 700 1rem/1.3 var(--sans); }

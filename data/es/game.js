@@ -38,7 +38,7 @@
       },
     },
 
-    bands: { easy: 'Fácil', medium: 'Medio', hard: 'Difícil' },
+    bands: { easy: 'Fácil', medium: 'Media', hard: 'Difícil' },
 
     // Las fichas de la pantalla de fases: nombre, palabra clave de la ficha y descripción emergente (≤ 12 palabras).
     // welcome repite host.modes.<modo> (js/game.js lee cualquiera de los dos).

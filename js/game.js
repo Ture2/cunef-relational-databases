@@ -20,6 +20,10 @@
             DML and DDL: executeChecks + gradeChecks) → pass, rescue or fail.
    Saved    makeStore('game-quiz-v2'): { v: 2, runs, best, reached } per mode;
             'game-quiz-draft-v2' and 'game-quiz-pending-v2': { <mode>: … }.
+            Difficulty (§18): runs, best, drafts and pending rescues of a
+            difficulty run use the key '<mode>@<difficulty>' ('insert@hard');
+            progressive runs (and every save from before) keep '<mode>'. The
+            choice itself is 'game-difficulty-v1': { d }.
             The v1 keys are migrated once, then deleted (§13.4).
    ========================================================================== */
 
@@ -32,6 +36,7 @@ const GamePage = (() => {
   const compDraftStore = makeStore('game-comp-draft-v2');
   const teleStore = makeStore('game-comp-tele-v2');
   const sideStore = makeStore('game-side-v1');
+  const diffStore = makeStore('game-difficulty-v1');   // study only: { d: 'progressive' | 'easy' | 'medium' | 'hard' } (§18)
   const START_SQL = 'SELECT *\nFROM games\nFETCH FIRST 5 ROWS ONLY;';
   const SUSPENSE_MS = 1200;
   const LIVES = ['clause', 'template', 'review'];
@@ -55,6 +60,7 @@ const GamePage = (() => {
   let side = 'study';                 // the world of the run on screen: 'study' | 'comp' | 'test'
   let mode = null;                    // the mode being played, or null on the other screens
   let state = null;                   // GameCore state of that run
+  let diff = 'progressive';           // the difficulty of the study run on screen (§18); comp and test runs: 'progressive'
   let view = '';                      // what the page shows: 'select' | 'start' | 'run' | 'teacher' (data-view)
   let curRoute = '';                  // the route it belongs to ('' | 'insert' | 'comp/insert' | 'profesor')
   let consoleText = START_SQL;
@@ -146,16 +152,52 @@ const GamePage = (() => {
   };
   const W = (sd = side) => WORLDS[sd];
 
+  /* ---- Difficulty in study mode (docs/game-quiz.md §18) ------------------------------------ */
+
+  // Progressive (the default) climbs easy → medium → hard; easy, medium and hard keep one band on all 15 rungs.
+  const DIFFS = ['progressive', ...GameCore.DIFFICULTIES];
+  const pickedDiff = () => { const d = (diffStore.load() || {}).d; return DIFFS.includes(d) ? d : 'progressive'; };
+  // The key of a study run in the save: '<mode>' for progressive (every save from before §18), else '<mode>@<d>'.
+  const slotOf = (m, d = 'progressive') => (d && d !== 'progressive' ? `${m}@${d}` : m);
+  const parseSlot = (k) => { const [m, d] = String(k).split('@'); return { m, d: d || 'progressive' }; };
+  // The key of the run of mode `m` in world `sd`: study runs carry their difficulty, competitive ones never do.
+  const K = (m = mode, sd = side, d = diff) => (sd === 'study' ? slotOf(m, d) : m);
+  const diffName = (d) => ({ progressive: t('Progressive'), easy: t('Easy'), medium: t('Medium'), hard: t('Hard') })[d] || d;
+  const diffHint = (d) => ({
+    progressive: t('Rungs 1–5 easy, 6–10 medium, 11–15 hard.'),
+    easy: t('All 15 rungs easy: the basics, to warm up.'),
+    medium: t('All 15 rungs medium: groups, functions, several rows.'),
+    hard: t('All 15 rungs hard: the toughest questions from the first rung.'),
+  })[d] || '';
+  // A three-bar meter: the bars a difficulty covers, in the band colours (progressive: all three, rising).
+  const DIFF_BARS = { progressive: ['easy', 'medium', 'hard'], easy: ['easy', null, null], medium: [null, 'medium', null], hard: [null, null, 'hard'] };
+  const diffMeter = (d) => `<svg class="wr-diff-meter" viewBox="0 0 17 12" aria-hidden="true">${DIFF_BARS[d].map((b, i) => `<rect class="${b ? `is-${b}` : 'is-off'}" x="${1 + i * 6}" y="${8 - i * 3.5}" width="4" height="${3 + i * 3.5}"/>`).join('')}</svg>`;
+
+  /* The difficulty switch of the study select screen: a segmented control like Study | Competitive, each choice
+     with its meter, and one line saying what the chosen ladder holds. */
+  function diffHtml() {
+    const cur = pickedDiff();
+    const btn = (d) => `<button type="button" class="wr-diff-btn is-${d}" data-action="game-diff" data-value="${d}" data-fid="game-diff-${d}" aria-pressed="${cur === d}" aria-describedby="wr-diff-hint">${diffMeter(d)}<span>${esc(diffName(d))}</span></button>`;
+    return `<div class="wr-diff" data-difficulty="${cur}">
+        <span class="wr-diff-k" id="wr-diff-k">${esc(t('Difficulty'))}</span>
+        <div class="wr-diff-seg" role="group" aria-labelledby="wr-diff-k">${DIFFS.map(btn).join('')}</div>
+        <p class="wr-diff-hint" id="wr-diff-hint">${esc(diffHint(cur))}</p>
+      </div>`;
+  }
+
   /* ---- Start-up and saving -------------------------------------------------------------- */
 
   /* Every field this page relies on; anything else starts a fresh run of that mode. */
-  function validState(s, m, bk = GAME_BANK) {
+  function validState(s, m, bk = GAME_BANK, d = 'progressive') {
     const n = GameCore.LADDER.length;
     const known = new Map(bk.questions.map((q) => [q.id, q]));
     const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
-    const fits = (q, i) => !!q && q.level === i + 1 && (m === 'mixed' ? PLAY_MODES.includes(qMode(q)) : qMode(q) === m);
+    const prog = d === 'progressive';
+    // Progressive: rung i holds a question of level i. A difficulty ladder (§18): questions of that difficulty only.
+    const fits = (q, i) => !!q && (prog ? q.level === i + 1 : GameCore.difficultyOf(q) === d) && (m === 'mixed' ? PLAY_MODES.includes(qMode(q)) : qMode(q) === m);
     const idOrNull = (v) => v === null || (typeof v === 'string' && known.has(v));
     return isObj(s) && s.v === 1 && Number.isFinite(s.seed) && (s.mode === undefined || s.mode === m)
+      && (prog ? s.difficulty === undefined || s.difficulty === 'progressive' : s.difficulty === d)
       && Array.isArray(s.ids) && s.ids.length === n && s.ids.every((id, i) => typeof id === 'string' && fits(known.get(id), i))
       && Number.isInteger(s.level) && s.level >= 1 && s.level <= n
       && ['playing', 'won', 'lost', 'walked'].includes(s.status) && Number.isFinite(s.prize)
@@ -174,13 +216,13 @@ const GamePage = (() => {
     if (!mode || !isRun()) return null;
     if (isComp()) return att && att.status === 'pending' ? { sql: pendingSql } : null;   // the server keeps it
     const all = W().pending.load();
-    const p = all[mode];
+    const p = all[K()];
     const ok = p && p.v === 1 && playing() && !state.used.review && p.seed === state.seed && p.level === state.level
       && p.id === currentId() && typeof p.sql === 'string';
-    if (!ok && p) { delete all[mode]; W().pending.save(all); }
+    if (!ok && p) { delete all[K()]; W().pending.save(all); }
     return ok ? p : null;
   }
-  function setPending(m, p, sd = side) {
+  function setPending(m, p, sd = side) {   // m: the run's key, K()
     const all = W(sd).pending.load();
     if (p) all[m] = p; else delete all[m];
     W(sd).pending.save(all);
@@ -194,35 +236,37 @@ const GamePage = (() => {
   }
 
   const saveData = () => { if (data) store.save(data); };
-  /* Saves the run of `m` in its world (default: the run on screen); study also keeps its best rung. */
-  function save(m = mode, s = state, sd = side) {
+  /* Saves the run of key `m` (K(): the mode, plus '@difficulty' in study) in its world (default: the run on screen);
+     study also keeps the best rung of its progressive runs. */
+  function save(m = K(), s = state, sd = side) {
     if (!m || !s) return;
     if (sd === 'study') {
       if (!data) return;
       data.runs[m] = s;
-      data.reached[m] = Math.max(Number(data.reached[m]) || 0, answeredOf(s));
+      if (!m.includes('@')) data.reached[m] = Math.max(Number(data.reached[m]) || 0, answeredOf(s));
     } else W(sd).runs()[m] = s;
     W(sd).save();
   }
   function saveDraft() {
     if (!mode || !isRun()) return;
     const all = W().draft.load();
-    all[mode] = consoleText;
+    all[K()] = consoleText;
     W().draft.save(all);
   }
 
-  /* A new study run of a mode: GameCore.newRun(bank, seed, mode). */
-  function makeRun(m, seed) {
-    const s = GameCore.newRun(GAME_BANK, seed, m);
+  /* A new study run of a mode and difficulty: GameCore.newRun(bank, seed, mode, difficulty). */
+  function makeRun(m, seed, d = 'progressive') {
+    const s = GameCore.newRun(GAME_BANK, seed, m, d);
     return s.mode === m ? s : { ...s, mode: m };
   }
   const ready_ = {};
-  /* Can a run of this mode be drawn from the bank (all 15 rungs have a question)? */
-  function modeReady(m) {
-    if (!(m in ready_)) {
-      try { ready_[m] = GameCore.ready(GAME_BANK, m) && validState(makeRun(m, 1), m); } catch (e) { ready_[m] = false; }
+  /* Can a run of this mode (and difficulty) be drawn from the bank (15 rungs of questions)? */
+  function modeReady(m, d = 'progressive') {
+    const k = slotOf(m, d);
+    if (!(k in ready_)) {
+      try { ready_[k] = GameCore.ready(GAME_BANK, m, d) && validState(makeRun(m, 1, d), m, GAME_BANK, d); } catch (e) { ready_[k] = false; }
     }
-    return ready_[m];
+    return ready_[k];
   }
   const reached = () => (data && data.reached) || {};
 
@@ -251,7 +295,11 @@ const GamePage = (() => {
       if (p1 && p1.v === 1) setPending('select', p1, 'study');
       ['game-quiz-v1', 'game-best-v1', 'game-quiz-draft-v1', 'game-quiz-pending-v1'].forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* no storage */ } });
     }
-    MODES.forEach((m) => { if (d.runs[m] && !validState(d.runs[m], m)) delete d.runs[m]; });
+    // Every saved run, progressive ('insert') or of a difficulty ('insert@hard', §18): anything else starts afresh.
+    Object.keys(d.runs).forEach((k) => {
+      const x = parseSlot(k);
+      if (!MODES.includes(x.m) || !DIFFS.includes(x.d) || !validState(d.runs[k], x.m, GAME_BANK, x.d)) delete d.runs[k];
+    });
     data = d;
     saveData();
   }
@@ -265,22 +313,24 @@ const GamePage = (() => {
   const memoKey = (sd, m) => `${sd}:${m}`;
   /* Keeps the transient values of the run on screen, and brings back those of side `sd`, mode `m` (no run:
      m null). A study run that does not exist yet starts; a competitive attempt starts only from its rules dialog. */
-  function enter(sd, m) {
-    if (side === sd && mode === m && (m === null || state)) return;
-    if (mode) memo[memoKey(side, mode)] = { consoleText, output, last, review, lifeMsg, trayLife, hostText, promptShown, endInfo, ladderOpen };
+  function enter(sd, m, dif = 'progressive') {
+    const nd = sd === 'study' && m ? dif : 'progressive';
+    if (side === sd && mode === m && (m === null || (state && diff === nd))) return;
+    if (mode) memo[memoKey(side, K())] = { consoleText, output, last, review, lifeMsg, trayLife, hostText, promptShown, endInfo, ladderOpen };
     if (typer) { typer.finish(); typer = null; }
     side = sd;
     mode = m;
+    diff = nd;
     outVersion++;
     if (!m) { state = null; hostText = ''; return; }        // no run: SQL-Bot says the tagline
-    const k = memo[memoKey(sd, m)];
+    const k = memo[memoKey(sd, K())];
     if (k) ({ consoleText, output, last, review, lifeMsg, trayLife, hostText, promptShown, endInfo, ladderOpen } = k);
     else {
       const d = W().draft.load();
-      consoleText = typeof d[m] === 'string' ? d[m] : START_SQL;
+      consoleText = typeof d[K()] === 'string' ? d[K()] : START_SQL;
       output = ''; last = null; review = null; lifeMsg = null; trayLife = null; promptShown = null; endInfo = null; ladderOpen = false;
     }
-    state = W().runs()[m] || null;
+    state = W().runs()[K()] || null;
     if (!state) {
       if (sd === 'study') newRun();
       return;
@@ -308,9 +358,9 @@ const GamePage = (() => {
   }
 
   function newRun() {
-    state = makeRun(mode, newSeed());
+    state = makeRun(mode, newSeed(), side === 'study' ? diff : 'progressive');
     resetTransient();
-    setPending(mode, null);
+    setPending(K(), null);
     save();
   }
 
@@ -367,10 +417,10 @@ const GamePage = (() => {
       compOpen('');
       return undefined;
     } else if (r) {
-      if (!MODES.includes(r) || !modeReady(r)) return back();
+      if (!MODES.includes(r) || !modeReady(r, pickedDiff())) return back();
       sd = 'study'; m = r; v = 'run';
     }
-    try { enter(sd, m); } catch (e) { showBroken(e); return undefined; }
+    try { enter(sd, m, pickedDiff()); } catch (e) { showBroken(e); return undefined; }
     if (v === 'run' && !state) v = 'start';
     view = v;
     curRoute = r;
@@ -475,7 +525,7 @@ const GamePage = (() => {
      up into one: the ladder strip, the stage, the lifelines, the schema. */
   function pageHtml() {
     const test = side === 'test';
-    return `<section class="wr-game is-run${isComp() ? ' is-comp' : ''}${test ? ' is-test' : ''}" data-mode="${mode}" data-side="${side}" data-view="run" data-route="${esc(curRoute)}" aria-labelledby="wr-h">
+    return `<section class="wr-game is-run${isComp() ? ' is-comp' : ''}${test ? ' is-test' : ''}" data-mode="${mode}" data-side="${side}" data-difficulty="${isComp() ? 'progressive' : diff}" data-view="run" data-route="${esc(curRoute)}" aria-labelledby="wr-h">
         <header class="wr-hud" id="wr-hud">${hudHtml()}</header>
         ${test ? testBarHtml() : ''}
         <div class="wr-grid">
@@ -525,12 +575,13 @@ const GamePage = (() => {
 
 
   function tileHtml(m) {
-    const run = data.runs[m];
-    const best = data.best[m];
+    const pd = pickedDiff();                     // the tiles show the run and best score of the chosen difficulty (§18)
+    const run = data.runs[slotOf(m, pd)];
+    const best = data.best[slotOf(m, pd)];
     const live = run && run.status === 'playing' && (run.level > 1 || run.answers.length);
     const go = live ? t('Continue · rung {n}', { n: run.level }) : loc(['Play', 'Jugar']);
     const bestLine = best && best.prize > 0 ? `<span class="wr-tile-best">${esc(t('Best {prize}', { prize: money(best.prize) }))}</span>` : '';
-    if (!modeReady(m)) {
+    if (!modeReady(m, pd)) {
       return `<li class="wr-tile-li"><div class="wr-tile is-${m} is-off" data-fid="game-mode-${m}" aria-disabled="true">
           <span class="wr-tile-kw">${esc(modeKw(m))}</span><span class="wr-tile-name">${esc(modeName(m))}</span>
           <span class="wr-tile-go">${esc(loc(['Coming soon', 'Muy pronto']))}</span></div></li>`;
@@ -561,7 +612,10 @@ const GamePage = (() => {
     return `<section class="wr-game is-chooser" data-mode="" data-view="select" data-route="" aria-labelledby="wr-h">
         <header class="wr-hud" id="wr-hud">${hudHtml()}</header>
         <div class="wr-select">
-          <div class="wr-sides" role="group" aria-label="${esc(t('Study or competitive'))}">${seg('study', t('Study'))}${seg('comp', t('Competitive'))}</div>
+          <div class="wr-select-bar">
+            <div class="wr-sides" role="group" aria-label="${esc(t('Study or competitive'))}">${seg('study', t('Study'))}${seg('comp', t('Competitive'))}</div>
+            ${sd === 'comp' ? '' : diffHtml()}
+          </div>
           <h2 class="sr-only" id="wr-modes-h">${esc(sd === 'comp' ? t('Competitive') : t('Choose a mode'))}</h2>
           ${body}
         </div>
@@ -584,7 +638,7 @@ const GamePage = (() => {
   function questionHtml() {
     const id = currentId();
     const lvl = state.level;
-    const band = GameCore.band(lvl);
+    const band = GameCore.runBand(state);         // a difficulty run (§18) shows its difficulty; progressive, the rung's band
     return `<header class="wr-q-head">
         <span class="wr-q-rung" aria-hidden="true">${lvl}</span>
         <h2 id="wr-q-h" class="wr-q-prize"><span class="sr-only">${esc(t('Question {n} of {total}', { n: lvl, total: GameCore.LADDER.length }))}: </span>${esc(money(GameCore.prize(lvl)))}</h2>
@@ -827,7 +881,7 @@ const GamePage = (() => {
     const walk = playing() && state.level > 1
       ? `<button type="button" class="wr-btn is-walk" data-action="game-walk" data-fid="game-walk"${locked() ? ' disabled' : ''}>${esc(t('Walk away with {prize}', { prize: money(GameCore.prize(state.level - 1)) }))}</button>`
       : '';
-    const best = side === 'study' ? data.best[mode] : null;
+    const best = side === 'study' ? data.best[K()] : null;
     const hasBest = best && Number.isFinite(best.prize) && best.prize > 0;
     return `<div class="wr-ladder-top">
         <p class="wr-ladder-sum">${esc(summaryText())}</p>
@@ -852,7 +906,7 @@ const GamePage = (() => {
     const E = GAME_TEXT.end || {};
     const status = state.status;
     const prize = money(state.prize);
-    const info = endInfo || { best: data.best[mode], newBest: false };
+    const info = endInfo || { best: data.best[K()], newBest: false };
     const heading = String(E[status] || status);
     // A lost run says why the prize is what it is (the safe rung); a win or a walk needs no words.
     const lead = status !== 'lost' ? ''
@@ -1466,8 +1520,10 @@ const GamePage = (() => {
     if (isComp()) return compLock(sql);
     const m = mode;
     const sd = side;
-    const here = () => side === sd && mode === m;
-    const key = memoKey(sd, m);
+    const dif = diff;
+    const slot = K(m, sd, dif);
+    const here = () => side === sd && mode === m && diff === dif;
+    const key = memoKey(sd, slot);
     const id = currentId();
     const lvl = state.level;
     const t0 = performance.now();
@@ -1482,19 +1538,19 @@ const GamePage = (() => {
     }
     let j;
     try { j = await judge(id, sql); } catch (e) { busy = false; throw e; }
-    let st = W(sd).runs()[m];
+    let st = W(sd).runs()[slot];
     if (!st || st.status !== 'playing' || st.ids[st.level - 1] !== id) { busy = false; if (onPage()) setBusy(false); return; }
     const tried = { id, sql, res: j.res };
     if (here()) last = tried; else if (memo[key]) memo[key].last = tried;
     // Commit the verdict.
     let outcome;
     if (j.ok) { st = GameCore.pass(st, sql); outcome = st.status === 'won' ? 'end' : 'pass'; } else if (!st.used.review) {
-      setPending(m, { v: 1, seed: st.seed, level: lvl, id, sql }, sd);
+      setPending(slot, { v: 1, seed: st.seed, level: lvl, id, sql }, sd);
       outcome = 'rescue';
     } else { st = GameCore.fail(st, sql); outcome = 'end'; }
     if (here()) state = st;
-    save(m, st, sd);
-    if (outcome === 'end') recordBest(m, st);
+    save(slot, st, sd);
+    if (outcome === 'end') recordBest(slot, st);
     await delay(reduceMotion ? 0 : Math.max(0, SUSPENSE_MS - (performance.now() - t0)));
     document.querySelectorAll('#wr-ladder li.is-suspense').forEach((li) => li.classList.remove('is-suspense'));
     busy = false;
@@ -1508,7 +1564,8 @@ const GamePage = (() => {
       const safe = GameCore.SAFE.includes(lvl);
       const bandStart = GameCore.BANDS.find((b) => b.from === state.level);
       let text = safe ? fill(H().safe, { prize: money(GameCore.prize(lvl)) }) : line(H().correct, state.answers.length);
-      if (bandStart && H().bands && H().bands[bandStart.key]) text = `${text} ${H().bands[bandStart.key]}`;
+      // A new band is announced on the progressive ladder only (a difficulty run keeps one band, §18).
+      if (bandStart && GameCore.runBand(state) === bandStart.key && H().bands && H().bands[bandStart.key]) text = `${text} ${H().bands[bandStart.key]}`;
       hostText = text;
       flash = { level: lvl, cls: 'is-flash-ok' };
       output = '';
@@ -1553,7 +1610,7 @@ const GamePage = (() => {
     closeDialog(false);
     state = GameCore.rescue(state, d.sql);
     save();
-    setPending(mode, null);
+    setPending(K(), null);
     hostText = t('Review is used. Fix your query and lock it in again.');
     if (!last || last.id !== id || last.sql !== d.sql || last.run) last = await attemptOf(id, d.sql);   // after a reload
     await showReview(true);
@@ -1566,20 +1623,20 @@ const GamePage = (() => {
     closeDialog(false);
     state = GameCore.fail(state, d.sql);
     save();
-    setPending(mode, null);
+    setPending(K(), null);
     recordBest();
     finish();
   }
 
-  /* The best score of a study mode, kept as soon as a run ends. */
-  function recordBest(m = mode, st = state) {
+  /* The best score of a study mode, per difficulty (key K(): 'insert', 'insert@hard'), kept as soon as a run ends. */
+  function recordBest(m = K(), st = state) {
     const before = data.best[m];
     const had = !!before && Number.isFinite(before.prize);
     const newBest = !had || st.prize > before.prize;
     if (newBest) data.best[m] = { prize: st.prize, date: new Date().toISOString() };
     save(m, st, 'study');
     const info = { best: data.best[m], newBest: newBest && (had || st.prize > 0) };
-    if (side === 'study' && m === mode) endInfo = info; else if (memo[memoKey('study', m)]) memo[memoKey('study', m)].endInfo = info;
+    if (side === 'study' && m === K()) endInfo = info; else if (memo[memoKey('study', m)]) memo[memoKey('study', m)].endInfo = info;
   }
 
   /* The run is over: show the end screen. Its heading takes the focus; SQL-Bot's line comes
@@ -3670,6 +3727,15 @@ const GamePage = (() => {
         if (v === 'comp' && configured() && (!sb || (session && !srv))) { compOpen('').then(() => { const b = document.querySelector('#view [data-fid="game-side-comp"]'); if (b) b.focus({ preventScroll: true }); }); break; }
         showPage();
         { const b = document.querySelector(`#view [data-fid="game-side-${v}"]`); if (b) b.focus({ preventScroll: true }); }
+        break;
+      }
+      case 'game-diff': {                       // study select screen: the difficulty of the next runs (§18)
+        const v = DIFFS.includes(el.dataset.value) ? el.dataset.value : 'progressive';
+        diffStore.save({ d: v });
+        if (view !== 'select') break;
+        showPage();
+        announce(`${t('Difficulty')}: ${diffName(v)}. ${diffHint(v)}`);
+        { const b = document.querySelector(`#view [data-fid="game-diff-${v}"]`); if (b) b.focus({ preventScroll: true }); }
         break;
       }
       case 'game-login-send': if (!busy) return loginSend(); break;

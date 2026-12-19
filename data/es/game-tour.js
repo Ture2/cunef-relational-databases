@@ -45,7 +45,7 @@
     },
     modes: {
       title: 'Seis formas de jugar',
-      lead: 'Elige un modo en la primera pantalla. Cada uno es su propia partida de 15 peldaños, con su propio récord.',
+      lead: 'Elige un modo y, en Estudio, una **Dificultad**: **Progresiva** sube de fácil a difícil; **Fácil**, **Media** o **Difícil** mantienen los 15 peldaños en un nivel. Cada una guarda su récord.',
       kinds: {
         select: 'Responde con un `SELECT`: muestra las filas que pide la pregunta.',
         insert: 'Añade filas con `INSERT`. **Ejecutar** muestra las filas nuevas en verde.',
