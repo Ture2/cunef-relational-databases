@@ -254,10 +254,10 @@
       explain: 'One game can win in 2024 and 2025, but not twice in 2025 (ORA-00001). A key on `game_id` alone would allow one award ever.',
     },
     ddl12c: {
-      prompt: 'Create the view `spain_sales` with `sale_id`, the customer\'s `name`, `sale_date` and `total_paid`, in that order, for the sales of customers from `\'Spain\'`.',
-      clause: '**CREATE VIEW** … **AS** **SELECT** with a **JOIN** to `customers` and a **WHERE** on `country`.',
-      templateNote: 'Creates a view of the sales of RPG games.',
-      explain: 'A view stores the query, not the rows. The country lives in `customers`, hence the **JOIN**; the column order is the one asked.',
+      prompt: 'Create the view `racing_sales` with `sale_id`, the game\'s `title`, `sale_date` and `quantity`, in that order, for the sales of `\'Racing\'` games.',
+      clause: '**CREATE VIEW** … **AS** **SELECT** with a **JOIN** to `games` and a **WHERE** on `genre`.',
+      templateNote: 'Creates a view of the sales of games under 10.',
+      explain: 'A view stores the query, not the rows. The genre lives in `games`, hence the **JOIN**; the column order is the one asked. It shows 5 sales.',
     },
     ddl13c: {
       prompt: 'Create the view `top_customers` with `customer_id`, `name` and `spent` (the sum of their `total_paid`), only for customers who have spent more than 100.',
@@ -268,7 +268,7 @@
     ddl14c: {
       prompt: 'Add to `customers` an optional `referred_by` (`NUMBER(4)`): the customer who recommended them. If that customer is deleted, the column becomes empty instead of blocking the delete.',
       clause: 'A foreign key to the same table: **REFERENCES** `customers (customer_id)` **ON DELETE SET NULL**.',
-      templateNote: 'Links each game to the game it continues.',
+      templateNote: 'Links a returned sale to the sale it came from.',
       explain: 'A table can point to itself. **ON DELETE SET NULL** empties `referred_by`; without it the delete fails (ORA-02292), and **CASCADE** would delete the referred customer too.',
     },
     ddl15c: {

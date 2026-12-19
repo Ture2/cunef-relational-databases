@@ -254,10 +254,10 @@
       explain: 'Un juego puede ganar en 2024 y en 2025, pero no dos veces en 2025 (ORA-00001). Una clave solo sobre `game_id` permitiría un único premio.',
     },
     ddl12c: {
-      prompt: 'Crea la vista `spain_sales` con `sale_id`, el `name` del cliente, `sale_date` y `total_paid`, en ese orden, para las ventas de clientes de `\'Spain\'`.',
-      clause: '**CREATE VIEW** … **AS** **SELECT** con un **JOIN** a `customers` y un **WHERE** sobre `country`.',
-      templateNote: 'Crea una vista de las ventas de juegos RPG.',
-      explain: 'Una vista guarda la consulta, no las filas. El país está en `customers`, de ahí el **JOIN**; el orden de las columnas es el pedido.',
+      prompt: 'Crea la vista `racing_sales` con `sale_id`, el `title` del juego, `sale_date` y `quantity`, en ese orden, para las ventas de juegos `\'Racing\'`.',
+      clause: '**CREATE VIEW** … **AS** **SELECT** con un **JOIN** a `games` y un **WHERE** sobre `genre`.',
+      templateNote: 'Crea una vista de las ventas de juegos de menos de 10.',
+      explain: 'Una vista guarda la consulta, no las filas. El género está en `games`, de ahí el **JOIN**; el orden de las columnas es el pedido. Muestra 5 ventas.',
     },
     ddl13c: {
       prompt: 'Crea la vista `top_customers` con `customer_id`, `name` y `spent` (la suma de su `total_paid`), solo para los clientes que han gastado más de 100.',
@@ -268,7 +268,7 @@
     ddl14c: {
       prompt: 'Añade a `customers` un `referred_by` opcional (`NUMBER(4)`): el cliente que lo recomendó. Si ese cliente se borra, la columna se vacía en vez de impedir el borrado.',
       clause: 'Una clave ajena a la misma tabla: **REFERENCES** `customers (customer_id)` **ON DELETE SET NULL**.',
-      templateNote: 'Enlaza cada juego con el juego del que es continuación.',
+      templateNote: 'Enlaza una devolución con la venta de la que viene.',
       explain: 'Una tabla puede apuntarse a sí misma. **ON DELETE SET NULL** vacía `referred_by`; sin él el borrado falla (ORA-02292), y con **CASCADE** se borraría también el cliente recomendado.',
     },
     ddl15c: {

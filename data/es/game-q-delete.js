@@ -193,16 +193,16 @@
       explain: 'Un **WHERE** sobre la clave primaria borra exactamente una fila. Sin **WHERE**, desaparecen todas las ventas.',
     },
     del02c: {
-      prompt: 'El cliente `\'Kai Neumann\'` cierra su cuenta; nunca compró nada. Bórralo buscándolo por nombre.',
+      prompt: 'La cliente `\'Elena Paredes\'` cierra su cuenta; nunca compró nada. Bórrala buscándola por nombre.',
       clause: '**WHERE** `name` = el nombre completo, escrito exacto.',
-      templateNote: 'Borra un juego por su título.',
-      explain: 'Los textos se comparan exactos, mayúsculas incluidas. Borrar a todos los clientes alemanes falla con ORA-02292: dos de ellos tienen ventas.',
+      templateNote: 'Borra por su título un juego que nunca se vendió.',
+      explain: 'Los textos se comparan exactos, mayúsculas incluidas: `\'Elena paredes\'` no borra a nadie. Borrar a todos los clientes españoles falla con ORA-02292: tres tienen ventas.',
     },
     del03c: {
-      prompt: 'Borra las ventas con `total_paid` mayor que 100: pasan a una auditoría aparte.',
-      clause: '**WHERE** `total_paid` `>` 100.',
+      prompt: 'Borra las ventas con `total_paid` mayor que 59.99: pasan a una auditoría aparte.',
+      clause: '**WHERE** `total_paid` `>` 59.99.',
       templateNote: 'Borra las ventas de menos de 6.',
-      explain: 'Dos ventas pasan de 100: la 29 y la 41, las dos de varias copias. Filtrar por `quantity > 1` borraría ocho.',
+      explain: 'Tres ventas pasan de 59.99: la 1, la 29 y la 41. Con `>=` se irían también la 2 y la 37, que costaron justo 59.99.',
     },
     del04c: {
       prompt: 'Borra las ventas del juego 10 al cliente 17, y solo esas.',
@@ -219,7 +219,7 @@
     del06c: {
       prompt: 'Borra todas las ventas desde el `2025-10-01`, ese día incluido.',
       clause: '**WHERE** `sale_date` `>=` un literal **DATE**.',
-      templateNote: 'Borra las ventas anteriores a febrero de 2024.',
+      templateNote: 'Borra las ventas hasta el 20 de febrero de 2024, ese día incluido.',
       explain: '`>=` incluye el propio día: 7 ventas, de la 47 a la 53. Empezar con `>` el 4 de octubre dejaría la venta 47.',
     },
     del07c: {
@@ -253,10 +253,10 @@
       explain: 'El nivel está en `customers` y las filas que hay que borrar en `sales`: la subconsulta las une. Borrar los clientes falla con ORA-02292.',
     },
     del12c: {
-      prompt: 'Borra las ventas de todos los juegos con precio mayor que 50.',
-      clause: 'Un **EXISTS** correlacionado: un juego con el `game_id` de la venta y precio mayor que 50.',
-      templateNote: 'Borra con **EXISTS** las ventas de los clientes de nivel 3.',
-      explain: 'Sin `g.game_id = s.game_id` la subconsulta solo pregunta si algún juego cuesta más de 50, que siempre es cierto: se van todas las ventas.',
+      prompt: 'Borra las ventas de todos los juegos que ahora están agotados (`stock` 0).',
+      clause: 'Un **EXISTS** correlacionado: un juego con el `game_id` de la venta y `stock` 0.',
+      templateNote: 'Borra con **EXISTS** las ventas de los juegos de puzles.',
+      explain: 'Sin `g.game_id = s.game_id` la subconsulta solo pregunta si hay algún juego agotado, y lo hay: se van todas las ventas. Aquí se van 4.',
     },
     del13c: {
       prompt: 'Borra las ventas de 2025 cuyo `total_paid` supere el `total_paid` medio de las ventas de 2025.',

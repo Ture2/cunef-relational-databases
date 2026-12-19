@@ -193,16 +193,16 @@
       explain: 'A **WHERE** on the primary key deletes exactly one row. Without **WHERE**, every sale is gone.',
     },
     del02c: {
-      prompt: 'Customer `\'Kai Neumann\'` closes his account; he never bought anything. Delete him, finding him by name.',
+      prompt: 'Customer `\'Elena Paredes\'` closes her account; she never bought anything. Delete her, finding her by name.',
       clause: '**WHERE** `name` = the full name, written exactly.',
-      templateNote: 'Deletes a game by its title.',
-      explain: 'Texts compare exactly, capitals included. Deleting every German customer fails with ORA-02292: two of them have sales.',
+      templateNote: 'Deletes a game that never sold, by its title.',
+      explain: 'Texts compare exactly, capitals included: `\'Elena paredes\'` deletes nobody. Deleting every Spanish customer fails with ORA-02292: three of them have sales.',
     },
     del03c: {
-      prompt: 'Delete the sales whose `total_paid` is above 100: they go to a separate audit.',
-      clause: '**WHERE** `total_paid` `>` 100.',
+      prompt: 'Delete the sales whose `total_paid` is above 59.99: they go to a separate audit.',
+      clause: '**WHERE** `total_paid` `>` 59.99.',
       templateNote: 'Deletes the sales of less than 6.',
-      explain: 'Two sales pass 100: 29 and 41, both of several copies. Filtering by `quantity > 1` would delete eight.',
+      explain: 'Three sales pass 59.99: 1, 29 and 41. `>=` would also take sales 2 and 37, which cost exactly 59.99.',
     },
     del04c: {
       prompt: 'Delete the sales of game 10 to customer 17, and only those.',
@@ -219,7 +219,7 @@
     del06c: {
       prompt: 'Delete every sale from `2025-10-01` on, that day included.',
       clause: '**WHERE** `sale_date` `>=` a **DATE** literal.',
-      templateNote: 'Deletes the sales before February 2024.',
+      templateNote: 'Deletes the sales up to the 20th of February 2024, that day included.',
       explain: '`>=` includes the day itself: 7 sales, from 47 to 53. Starting with `>` the 4th of October would leave sale 47.',
     },
     del07c: {
@@ -253,10 +253,10 @@
       explain: 'The level lives in `customers` and the rows to delete in `sales`: the subquery links them. Deleting the customers fails with ORA-02292.',
     },
     del12c: {
-      prompt: 'Delete the sales of every game priced above 50.',
-      clause: 'A correlated **EXISTS**: a game with the sale\'s `game_id` and a price above 50.',
-      templateNote: 'Deletes the sales of level 3 customers with **EXISTS**.',
-      explain: 'Without `g.game_id = s.game_id` the subquery only asks if some game costs more than 50, which is always true: every sale goes.',
+      prompt: 'Delete the sales of every game that is out of stock now (`stock` 0).',
+      clause: 'A correlated **EXISTS**: a game with the sale\'s `game_id` and `stock` 0.',
+      templateNote: 'Deletes the sales of puzzle games with **EXISTS**.',
+      explain: 'Without `g.game_id = s.game_id` the subquery only asks if some game is out of stock, which is true: every sale goes. Here 4 sales go.',
     },
     del13c: {
       prompt: 'Delete the 2025 sales whose `total_paid` is above the average `total_paid` of the 2025 sales.',
