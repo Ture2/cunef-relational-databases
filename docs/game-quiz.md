@@ -799,6 +799,78 @@ play until the teacher puts them in a group.
 - Visual: the sign is a shop-door plate hanging from a pixel nail (green Open, red Closed); it swings once when a
   group turns, and on the student's closed screen (not with reduced motion).
 
+## 18. Difficulty in study mode (round 10)
+
+In **study mode only**, the player chooses the difficulty of the questions before playing, to train on harder (or
+easier) questions. Each difficulty is a **full 15-rung ladder** of its own: not "start higher up", not "filter and
+repeat". The prize ladder, the safe rungs, the lifelines, walk away and the rescue are unchanged (§1–§13). The
+Competitive side has no choice and its draw does not change.
+
+| key | EN / ES | What a run draws |
+|---|---|---|
+| `progressive` (default) | Progressive / Progresiva | today's game: one question per level 1…15, the bands rising easy → medium → hard |
+| `easy` | Easy / Fácil | 15 easy questions (levels 1–5), in ascending level |
+| `medium` | Medium / Media | 15 medium questions (levels 6–10), in ascending level |
+| `hard` | Hard / Difícil | 15 hard questions (levels 11–15), in ascending level |
+
+### 18.1 The bank
+- **`difficulty`** (`'easy' | 'medium' | 'hard'`, English values) on **every** study question, the select ones in
+  `data/game-bank.js` included. It is the band of the question's `level` (§4; checked). `level` keeps its meaning:
+  the rung of the progressive ladder.
+- **A third question per rung** in the four mode banks: ids `ins01c … ins15c`, `upd…c`, `del…c`, `ddl…c` (45 per
+  mode, 3 per rung, like select). Each is written for its band, with solution, traps, template and (DDL) probes,
+  and texts in `data/{en,es}/game-q-<mode>.js`. The progressive ladder draws from them too.
+- **Pools** (mode × easy / medium / hard): select 15 / 15 / 15, insert 15 / 15 / 15, update 15 / 15 / 15, delete
+  15 / 15 / 15, ddl 15 / 15 / 15 (before this round the four mode banks had 10 per band).
+
+### 18.2 `GameCore` (pure, also in Node and in the server's synced copy)
+```js
+GameCore.DIFFICULTIES                    // ['easy', 'medium', 'hard']
+GameCore.PROGRESSIVE                     // 'progressive'
+GameCore.difficultyOf(q)                 // q.difficulty, else band(q.level)
+GameCore.ready(bank, mode, difficulty?)  // with a difficulty: ≥ 15 questions of it (mixed: ≥ 3 of each base mode)
+GameCore.draw(bank, seed, mode, difficulty?)      // with a difficulty: 15 different questions of it, chosen with
+                                                  // rng(seed), sorted by level then id, one per rung
+GameCore.drawMixed(bank, seed, difficulty?)       // with a difficulty: 3 of each base mode, all 15 sorted the same way
+GameCore.newRun(bank, seed, mode, difficulty = 'progressive')   // the state records `difficulty`
+GameCore.runBand(state)                  // the band chip: the run's difficulty, or band(state.level) when progressive
+```
+Without a difficulty (or with `'progressive'`), every function works exactly as before: the competitive server
+still calls `draw(bank, seed, mode)` on a bank without `difficulty`. `tools/supabase-sync.mjs` copies the new
+`js/game-core.js` to `supabase/functions/_shared/`. With exactly 15 questions in a pool, a difficulty ladder always
+holds the same 15 questions (the seed matters once a pool grows past 15).
+
+### 18.3 State and store (v2, compatible)
+- A state has `difficulty`. A saved state without it is a progressive run (it loads and plays on as before).
+- In `game-quiz-v2`, `runs` and `best`, and the drafts (`game-quiz-draft-v2`) and pending rescues
+  (`game-quiz-pending-v2`), use the key `<mode>` for progressive runs (all saves from before this round) and
+  `<mode>@<difficulty>` for the others (`insert@hard`). `reached[mode]` counts progressive runs only.
+- The choice is remembered in `makeStore('game-difficulty-v1')` = `{ d }`; default `progressive`.
+
+### 18.4 Page (study only)
+- **Select screen:** beside Study | Competitive, a **Difficulty** switch Progressive | Easy | Medium | Hard
+  (`.wr-diff`, buttons `data-action="game-diff" data-value="<d>" data-fid="game-diff-<d>"`, `aria-pressed`, a
+  `role="group"` labelled "Difficulty", each button described by the one-line hint `#wr-diff-hint`). Each choice
+  carries a three-bar meter in the band colours. The tiles show the run (Continue · rung n) and the best score of
+  the chosen difficulty. The Competitive side does not show the switch.
+- **A run:** `#/game/<mode>` plays the chosen difficulty; `section.wr-game[data-difficulty]` says which. The band
+  chip shows the chosen difficulty on every rung (progressive: the band of the rung), and SQL-Bot announces a new
+  band only on the progressive ladder.
+- **Tour:** the "Six ways to play" screen mentions the difficulty.
+- Phones: the four choices in a 2 × 2 grid; no horizontal scroll at 390 px.
+
+### 18.5 Competitive database
+Migration `20261224140000_comp_difficulty.sql`: `comp_questions.difficulty text generated always as (case when
+level <= 5 then 'easy' when level <= 10 then 'medium' else 'hard' end) stored`, so both sides use the same
+vocabulary. The upload never writes it; the competitive draw and the Edge Function do not read it.
+
+### 18.6 Checks
+`tools/check-game-bank.mjs` (every question's `difficulty`, the pools, a difficulty draw keeps to its difficulty in
+ascending level, mixed takes 3 of each mode, progressive draws unchanged, old saves play on, the server's call
+unchanged), `tools/check-game-text.mjs` (the 60 new texts), `tools/check-game.mjs` §5b (the switch with mouse, Enter
+and Space, remembered, hidden on Competitive; an old save loading as progressive; a Hard run: draw, chip, reload, best
+kept per difficulty; Mixed Hard; 390 px; `SHOTS` saves `difficulty-{select,hard-run}-{1440,390}-{en,es}.png`).
+
 ## 19. Group owners, archive and invitations (round 11)
 
 Three changes to the groups of §17: each group **belongs to the teacher who creates it**, a group can be
