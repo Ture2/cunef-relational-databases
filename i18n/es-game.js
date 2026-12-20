@@ -103,7 +103,7 @@ Object.assign(UI.es, {
   // ---- The schema ----
   "The shop database": "La base de datos de la tienda",
   "Database: {name}": "Base de datos: {name}",
-  "The database is drawn at random: one of five.": "La base de datos se sortea: una de cinco.",
+  "The database is drawn at random: one of {n}.": "La base de datos se sortea: una de {n}.",
   "foreign key to {table}": "clave ajena a {table}",
 
   // ---- Home and search ----

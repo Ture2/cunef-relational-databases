@@ -707,7 +707,7 @@ request, memory, cold start).
 
 ## 16. Several competitive databases (round 8)
 
-Every competitive attempt draws **one of five databases** at random (uniformly, by the server, at `start`): the
+Every competitive attempt draws **one of the competitive databases** at random (five in round 8, ten since round 11, §16.4) (uniformly, by the server, at `start`): the
 video-game shop of study mode and four more, each with its own full bank of the same size and difficulty. Study
 mode is unchanged (always the shop). Mixed mode is open from the start (§13.3).
 
@@ -718,6 +718,11 @@ mode is unchanged (always the shop). Mixed mode is open from the start (§13.3).
 | `fashion` | Fashion retail chain | Cadena de moda |
 | `bank` | Retail bank | Banco minorista |
 | `law` | Law firm | Bufete de abogados |
+| `logistics` | Logistics centre | Centro logístico |
+| `library` | Public library | Biblioteca |
+| `airport` | Airport | Aeropuerto |
+| `pool` | Swimming pool | Piscina |
+| `tour` | Tour de France | Tour de Francia |
 
 All data is invented (no real people, teams, brands or firms); table and column names and data values are in
 English, texts in EN and ES, as for the shop.
@@ -747,9 +752,17 @@ English, texts in EN and ES, as for the shop.
   the question's database. The view, `my-stats`, `t-list`, `t-attempt` and the answers CSV carry `db`.
 
 ### 16.3 Page
-- The rules dialog has a fifth line: the database is drawn at random, one of five.
+- The rules dialog has a fifth line: the database is drawn at random, one of n (the databases the page knows).
 - During an attempt the schema panel starts with "Database: <name>"; four tables show as a 2 × 2 grid.
 - My attempts and the teacher's rows show the database as a tag; the teacher's detail names it.
+
+### 16.4 Five more databases (round 11)
+`logistics`, `library`, `airport`, `pool` and `tour` (table above) follow §16.1–§16.2 exactly: a public
+`data/game-comp-db-<key>.js` (loaded by `index.html`), a hidden-dataset module `tools/comp-hidden/<key>.mjs`, and a
+private bank `tools/comp/private/<key>/` of 150 questions (`<key>_cs01a … <key>_ck15b`), each the twin of the shop
+question with the same suffix, with EN and ES texts. `DBS` in `tools/comp-hidden.mjs` lists all ten. The Tour de France
+keeps the race's real name, with invented riders and teams and real places. Nothing changes in the Edge Function: it
+reads the databases from `comp_meta.dbs`, which `comp-upload.mjs` writes.
 
 ## 17. Groups: open and close the competition per group (round 9)
 

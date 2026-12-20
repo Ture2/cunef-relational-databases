@@ -241,7 +241,7 @@ const TOOLS = join(ROOT, 'tools');
 const PRIV = {};
 if (COMP) {
   // Every competitive database (docs/game-quiz.md §16): the shop's files and tools/comp/private/<db>/<mode>.json.
-  for (const dir of ['', 'f1', 'fashion', 'bank', 'law']) {
+  for (const dir of ['', 'f1', 'fashion', 'bank', 'law', 'logistics', 'library', 'airport', 'pool', 'tour']) {
     for (const m of BASE_MODES) {
       const f = join(TOOLS, 'comp', 'private', dir, `${m}.json`);
       if (!existsSync(f)) continue;

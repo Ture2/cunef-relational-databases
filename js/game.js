@@ -2536,7 +2536,7 @@ const GamePage = (() => {
       t('You have {n} minutes from the moment you start.', { n: minutes() }),
       t('Paste is off: type your SQL.'),
       t('The three lifelines work once each, as in study.'),
-      t('The database is drawn at random: one of five.'),
+      t('The database is drawn at random: one of {n}.', { n: typeof GAME_COMP_DBS !== 'undefined' ? Object.keys(GAME_COMP_DBS).length : 1 }),
       t('Reach the million for the badge. No solutions are shown at the end.'),
     ];
     if (side === 'comp' && access().closesAt) rules.push(t('Your group can play until {date}: an attempt still running then stops.', { date: fmtDate(access().closesAt) }));
