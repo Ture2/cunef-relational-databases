@@ -147,17 +147,16 @@ groups need the migration `20261210120000_comp_groups.sql` (step 5) and the new 
 
 **Group owners, archive and invitations (`docs/game-quiz.md` §19):** each teacher sees only their own groups,
 their students and the students in no group; a group can be archived (closed and hidden, data kept) and restored;
-each group has an invitation link and code. To deploy, in this order (each step needs the teacher's OK, as always):
-1. `npx supabase db push --remote --workdir ..` (step 5): applies `20261219130000_comp_groups_owner_archive_invite.sql`.
-   Run it **before** the function: the new function reads the new columns. It prints the migration it applies. The
-   groups that already exist go to the only teacher if there is exactly one; otherwise they stay shared by every
-   teacher (check with `select name, owner_id from public.comp_groups;` in the SQL Editor, and set `owner_id` by hand
-   if you want them owned).
-2. `node supabase-sync.mjs`, then `npx supabase functions deploy comp --workdir .. --no-verify-jwt` (step 6).
-3. Commit and push the site (`js/game.js`, `js/main.js`, `game.css`, `i18n/es-game.js`): the old page keeps working
-   against the new function meanwhile (it ignores the new fields), but the Groups tab shows no invitation until then.
-4. Check: Teacher mode → Groups → a group shows its code and link; open the link in a private window with a student
-   account.
+each group has an invitation link and code. It ships as the migration `20261219130000_comp_groups_owner_archive_invite.sql`,
+a new `comp` function and a new page, in that order (the new function reads the new columns; the old page keeps
+working against the new function meanwhile). With the automatic deploy above, merging it into `main` does exactly
+that once you approve the server job. By hand: `db push --remote` (step 5), then `supabase-sync` and `functions
+deploy comp` (step 6), then the site.
+- The groups that already exist go to the only teacher if there is exactly one; otherwise they stay shared by every
+  teacher. Check with `select name, owner_id from public.comp_groups;` in the SQL Editor, and set `owner_id` by hand
+  if you want them owned.
+- Check: Teacher mode → Groups → a group shows its code and link; open the link in a private window with a student
+  account.
 
 **After the course (retention):** once grades and oral checks are closed, open `supabase/purge.sql`, set the
 cut-off date on its first line and run it in the SQL Editor: it deletes the attempts and answers started before
