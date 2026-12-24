@@ -29,6 +29,7 @@ const ErPractice = (() => {
   let idx = 0;
   let previewTimer = null;
   const cams = {};          // pan and zoom of the canvas, per exercise: { x, y, z } (screen = model × z + x / y)
+  const spots = {};         // offset of each attribute's ellipse from its owner in the last drawing, per exercise
   const hist = {};          // undo / redo, per exercise and for this visit only: { undo: [json], redo: [json], last, key, at }
   const HISTORY = 50;
   const pointers = new Map();
@@ -114,6 +115,7 @@ const ErPractice = (() => {
         sel: firstSel(model),
         connect: false,
         tab: 'ents',
+        logical: { open: !!(same && s.logical && s.logical.open), choice: Object.fromEntries(Object.entries((same && s.logical && s.logical.choice) || {}).filter(([, v]) => typeof v === 'string').slice(0, 60)) },
         title: same && typeof s.title === 'string' ? s.title.slice(0, 80) : '',
       };
     }
@@ -129,7 +131,7 @@ const ErPractice = (() => {
     const w = work[ex.id];
     if (!w) return;
     saved[ex.id] = { sig: sigOf(ex), model: w.model, hints: w.hints };
-    if (ex === DRAW) saved[ex.id].title = w.title;
+    if (ex === DRAW) Object.assign(saved[ex.id], { title: w.title, logical: w.logical });
     workStore.save(saved);
   }
 
@@ -378,9 +380,6 @@ const ErPractice = (() => {
       </section>`;
   }
 
-  /* Large models keep at least 80% of their size (the frame scrolls) instead of shrinking to unreadable text. */
-  const readableSvg = (svg) => svg.replace(/style="max-width:(\d+)px"/, (m, w) => `style="max-width:${w}px;min-width:${Math.min(+w, Math.max(560, Math.round(w * 0.8)))}px"`);
-
   /* ---- Canvas: the diagram is the editor ----------------------------------------
      The student's model is drawn with the course notation; every shape can be selected
      (it opens its form in the inspector), dragged, or moved with the arrow keys.
@@ -416,17 +415,19 @@ const ErPractice = (() => {
   /* The model as the canvas draws it: every item, also unnamed or unconnected ones, keyed by uid;
      `at` from the automatic layout, and `xy` once the student has placed the shapes. */
   function canvasModel(m) {
+    const spotOf = (a) => (hasLayout(m) && m.layout[a.uid]) || undefined;   // an ellipse placed by hand or by an import
+    const nearOf = (a) => (hasLayout(m) && (spots[cur().id] || {})[a.uid]) || undefined;
     const ids = new Set(m.entities.map((e) => e.uid));
     const parts = (s) => String(s || '').split(/[,;]/).map((p) => p.trim()).filter(Boolean);
     const model = {
       entities: m.entities.map((e) => ({
         id: e.uid, label: entName(m, e.uid), weak: e.weak,
-        attrs: e.attrs.filter((a) => a.name.trim()).map((a) => ({ name: a.name.trim(), kind: a.kind || undefined, parts: a.kind === 'composite' ? parts(a.parts) : undefined })),
+        attrs: e.attrs.filter((a) => a.name.trim()).map((a) => ({ id: a.uid, xy: spotOf(a), near: nearOf(a), name: a.name.trim(), kind: a.kind || undefined, parts: a.kind === 'composite' ? parts(a.parts) : undefined })),
       })),
       relationships: m.relationships.map((r) => ({
         id: r.uid, label: relLabel(m, r), identifying: r.identifying,
         ends: r.ends.filter((x) => ids.has(x.entity)).map((x) => ({ entity: x.entity, card: `(${x.min || '?'},${x.max || '?'})`, role: x.role.trim() || undefined })),
-        attrs: r.attrs.filter((a) => a.name.trim()).map((a) => ({ name: a.name.trim(), kind: a.kind || undefined })),
+        attrs: r.attrs.filter((a) => a.name.trim()).map((a) => ({ id: a.uid, xy: spotOf(a), near: nearOf(a), name: a.name.trim(), kind: a.kind || undefined })),
       })),
       hierarchies: m.hierarchies.map((h) => ({ id: h.uid, super: ids.has(h.super) ? h.super : '', subs: h.subs.filter((s) => ids.has(s) && s !== h.super), disjoint: h.disjoint, total: h.total, discriminator: h.discriminator.trim() || undefined })),
     };
@@ -493,9 +494,9 @@ const ErPractice = (() => {
       return depth > 4 ? v : v.replace(/var\((--[\w-]+)\)/g, (s, n) => token(n, depth + 1));
     };
     const resolve = (css) => css.replace(/var\((--[\w-]+)\)/g, (s, n) => token(n));
-    const SHAPES = ['.er-ent', '.er-ent-head', '.er-rel', '.er-att', '.er-isa', '.er-line', '.er-edge', '.er-name', '.er-label', '.er-attr', '.er-attr.derived', '.er-card'];
+    const SHAPES = ['.er-ent', '.er-rel', '.er-att', '.er-isa', '.er-line', '.er-edge', '.er-name', '.er-label', '.er-card'];
     const css = rules.filter((r) => SHAPES.includes(r.selectorText)).map((r) => resolve(r.cssText)).join('\n');
-    const svg = ErDiagram.modelSvg(canvasModel(m), { tag: () => '', alt: title }).replace(/ data-(?:kind|cx|cy)="[^"]*"/g, '');
+    const svg = ErDiagram.modelSvg(canvasModel(m), { tag: () => '', alt: title }).replace(/ data-(?:kind|cx|cy|attr|owner)="[^"]*"/g, '');
     const box = (svg.match(/viewBox="([^"]+)"/) || [])[1] || '0 0 100 100';
     const [x, y, w, h] = box.split(' ').map(Number);
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -562,7 +563,17 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
     if (!stage) return;
     const w = getWork(cur());
     stage.innerHTML = canvasSvg(w.model, w);
+    keepSpots();
     applyCam();
+  }
+
+  /* Remembers where each ellipse is around its owner, so that the next drawing leaves it there if it can. */
+  function keepSpots() {
+    const now = spots[cur().id] = {};
+    document.querySelectorAll('#erp-preview [data-attr]').forEach((g) => {
+      const o = document.querySelector(`#erp-preview [data-sel="${CSS.escape(g.dataset.owner)}"]`);
+      if (o) now[g.dataset.attr] = [g.dataset.cx - o.dataset.cx, g.dataset.cy - o.dataset.cy];
+    });
   }
 
   /* Pans the canvas so that a shape is not hidden behind the inspector or past an edge;
@@ -613,6 +624,14 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
     L[uid] = [nx, ny];
   }
 
+  /* Moves the ellipse of an attribute. Its owner's place is stored too, so that they keep moving together. */
+  function moveAttr(m, uid, owner, x, y) {
+    freezeLayout(m);
+    const g = document.querySelector(`#erp-preview [data-sel="${CSS.escape(owner)}"]`);
+    if (g && !m.layout[owner]) m.layout[owner] = [Math.round(+g.dataset.cx), Math.round(+g.dataset.cy)];
+    m.layout[uid] = [Math.round(x), Math.round(y)];
+  }
+
   /* Debounced redraw while typing: the canvas, the rows of the list and the tab counts follow the names
      (the rows are rewritten in place: the form below the open one keeps the focus). */
   function schedulePreview(ex, w) {
@@ -627,6 +646,7 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
       });
       TABS.forEach(([k, label]) => { const b = $(`#erp-tab-${k}`); if (b) b.innerHTML = tabLabel(m, k, label); });
       titleTruncated();
+      refreshLogical(w);
     }, 400);
   }
 
@@ -889,7 +909,7 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
         <h3 id="sol-h" tabindex="-1">${esc(t('Official solution'))}</h3>
         <p class="actions"><button type="button" class="btn ghost" data-action="dl-solution" data-fid="dl-solution">${esc(t('Download the official solution (.drawio)'))}</button>
         <button type="button" class="btn ghost" data-action="use-solution" data-fid="use-solution">${esc(t('Load into my design'))}</button></p>
-        <div class="scroll er-wrap">${readableSvg(ErDiagram.modelSvg(ref))}</div>
+        <div class="scroll er-wrap">${ErDiagram.readable(ErDiagram.modelSvg(ref))}</div>
         ${ErDiagram.LEGEND}
         ${ErDiagram.modelTextHtml(ref)}
         ${why ? `<h4>${esc(t('Why the model is like this'))}</h4><ul class="plain why-list">${why}</ul>` : ''}
@@ -945,6 +965,74 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
     bindCanvas();
   }
 
+  /* ---- The logical model of the blank diagram ---------------------------------------
+     The transformation rules of ER → Logical (js/logical-engine.js) applied to the student's own
+     diagram: what is missing before they can be applied, or the tables with the reason for each. */
+
+  function logicalOf(w) {
+    const bad = ErPracticeEngine.validate(w.model).map((c) => c.text);
+    if (!w.model.entities.some((e) => e.name.trim())) return { problems: [t('Name at least one entity first.')], notes: [], space: [], tables: [] };
+    if (bad.length) return { problems: bad, notes: [], space: [], tables: [] };
+    return LogicalEngine.transform(ErPracticeEngine.toModel(w.model), w.logical.choice);
+  }
+  /* The tables as the ER → Logical page writes them, with the foreign keys of 1:1 relationships marked as unique. */
+  const logicalTables = (r) => LogicalSection.variantToStudent(r).map((tb, i) => {
+    const cols = r.tables[i].cols.filter((c) => !c.optional);
+    return { ...tb, cols: tb.cols.map((c, k) => ({ ...c, unique: !!cols[k].unique })) };
+  });
+
+  const RULE_OF = { entity: 'entity', weak: 'weak', sub: 'hierarchy', multivalued: 'multivalued', mn: 'many-to-many', ternary: 'ternary' };
+  function logicalChoiceHtml(c) {
+    const label = c.kind === 'oneToOne' ? t('1:1 relationship {rel}', { rel: c.id }) : c.kind === 'ternaryKey' ? t('Key of {rel}', { rel: c.id }) : t('Hierarchy of {super}', { super: c.super });
+    const text = (v) => (c.kind === 'oneToOne' ? t('FK in {table}', { table: v })
+      : { all: t('PK: all the FKs'), many: t('PK: the "many" FKs'), 'super+subs': t('Supertype + subtypes'), single: t('Single table'), subs: t('Subtypes only') }[v]);
+    return `<label>${esc(label)}<select data-f="logical-choice" data-key="${esc(c.key)}" data-fid="lc-${esc(c.key)}">${optionsHtml(c.options.map((v) => [v, `${text(v)}${v === c.preferred ? ` ${t('(course default)')}` : ''}`]), c.value)}</select></label>`;
+  }
+
+  function logicalBodyHtml(w) {
+    const r = logicalOf(w);
+    const list = (items) => `<ul class="plain">${items.map((x) => `<li>${md(x)}</li>`).join('')}</ul>`;
+    if (r.problems.length) return `<div class="insight"><p><strong>${esc(t('Complete the diagram to transform it:'))}</strong></p>${list(r.problems)}</div>`;
+    const tables = logicalTables(r);
+    const why = r.tables.map((tb) => {
+      const fks = [...new Set(tb.cols.filter((c) => c.sideWhy && c.sideWhy !== tb.why).map((c) => c.sideWhy))];
+      return `<li><strong>${esc(tb.name)}</strong>: ${md(tb.why)} ${md(tb.pkWhy || '')} <a href="#/relational/logical/${RULE_OF[tb.kind] || 'entity'}">${esc(t('See the rule'))}</a>${fks.length ? list(fks) : ''}</li>`;
+    }).join('');
+    return `${r.space.length ? `<div class="erp-choices" role="group" aria-label="${esc(t('Design choices'))}">${r.space.map(logicalChoiceHtml).join('')}</div>` : ''}
+      ${LogicalSection.notationHtml(tables)}
+      ${r.notes.length ? `<div class="insight">${list(r.notes)}</div>` : ''}
+      <details class="model-text" data-keep="why"><summary>${esc(t('Where each table comes from'))}</summary><div class="model-text-body"><ul class="plain">${why}</ul></div></details>
+      <details class="model-text" data-keep="sql"><summary>${esc(t('SQL for this design'))}</summary><div class="model-text-body"><pre><code>${esc(LogicalSection.sqlFor(tables))}</code></pre>
+        <p class="actions"><button type="button" class="btn ghost" data-action="dl-logical-sql" data-fid="dl-logical-sql">${esc(t('Download the SQL (.sql)'))}</button>
+        <button type="button" class="btn ghost" data-action="logical-freesql" data-fid="logical-freesql">${esc(t('Copy and open FreeSQL'))}</button></p></div></details>`;
+  }
+
+  function logicalHtml(w) {
+    const open = w.logical.open;
+    return `<section class="block erp-logical" aria-labelledby="logical-h"${open ? '' : ' hidden'}>
+          <h3 id="logical-h" tabindex="-1">${esc(t('Logical model'))}</h3>
+          <p class="how">${esc(t('These are the tables of the exported document, made with the transformation rules of the course. If you change the diagram or a design choice, transform it again to export the new version.'))} <a href="#/relational/logical">${esc(t('The transformation rules'))}</a></p>
+          <div id="erp-logical">${open ? logicalBodyHtml(w) : ''}</div>
+          <p><button type="button" class="link" data-action="logical-hide" data-fid="logical-hide">${esc(t('Hide the logical model'))}</button></p>
+        </section>`;
+  }
+
+  /* Writes the tables again after a change, keeping the open details and the focus. */
+  function refreshLogical(w) {
+    const box = $('#erp-logical');
+    if (!box || !w.logical.open) return;
+    const open = [...box.querySelectorAll('details[open]')].map((x) => x.dataset.keep);
+    keepFocus(() => { box.innerHTML = logicalBodyHtml(w); });
+    open.forEach((k) => { const x = box.querySelector(`details[data-keep="${k}"]`); if (x) x.open = true; });
+  }
+
+  /* The files of the blank diagram: "Download" said once, then its formats. */
+  function downloadsHtml() {
+    const what = t('Download the diagram');
+    const button = (action, f) => `<button type="button" class="btn ghost" data-action="${action}" data-fid="${action}" aria-label="${esc(`${what}: ${f}`)}">${esc(f)}</button>`;
+    return `<div class="erp-dl" role="group" aria-labelledby="dl-h"><span id="dl-h">${esc(what)}</span>${button('dl-mine', 'draw.io')}${button('dl-svg', t('Image'))}</div>`;
+  }
+
   /* The blank diagram: a title, the builder and its files; no statement, checks or score. */
   function renderDraw() {
     const w = getWork(DRAW);
@@ -956,15 +1044,19 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
           <p class="how">${esc(t('Draw any ER model with the course notation. Nothing is checked here; the diagram is saved on this device, and you can download it for diagrams.net or as an image.'))}</p>
           ${builderHtml(m, w)}
           <div class="erp-drawio">
-            <p class="erp-drawio-actions">
-              <button type="button" class="btn ghost" data-action="dl-mine" data-fid="dl-mine">${esc(t('Download (.drawio)'))}</button>
-              <button type="button" class="btn ghost" data-action="dl-svg" data-fid="dl-svg">${esc(t('Download as image (.svg)'))}</button>
-              <label class="btn ghost erp-import" data-fid="import-label">${esc(t('Import from draw.io'))}<input type="file" class="sr-only" accept=".drawio,.xml,application/xml,text/xml" data-f="import" data-fid="import"></label>
-            </p>
+            <div class="erp-files">
+              <div class="erp-files-main">
+                <button type="button" class="btn" data-action="logical" data-fid="logical">${esc(t('Transform into the logical model'))}</button>
+                <label class="btn ghost erp-import" data-fid="import-label">${esc(t('Import from draw.io'))}<input type="file" class="sr-only" accept=".drawio,.xml,application/xml,text/xml" data-f="import" data-fid="import"></label>
+              </div>
+              ${downloadsHtml()}
+            </div>
             <p class="meta">${esc(t('Open the .drawio file in diagrams.net to go on there, and import it back here whenever you like. Shapes drawn by hand are read too: boxes as entities, diamonds as relationships, ellipses as attributes, triangles as hierarchies, and a (min,max) on each line.'))}</p>
             <div id="erp-import-note" role="status">${importNoteHtml(w)}</div>
           </div>
         </section>
+
+        ${logicalHtml(w)}
 
         <div class="actions">
           <a class="btn ghost" href="${BASE}">${esc(t('Back to the exercises'))}</a>
@@ -978,7 +1070,7 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
   const paint = () => (isDraw() ? renderDraw() : renderExercise());
 
   /* ---- Canvas gestures ------------------------------------------------------------
-     One pointer on a shape drags it (a click selects it); on the background it pans
+     One pointer on a shape drags it (a click selects it; on an attribute, its owner); on the background it pans
      (a click closes the inspector). Two pointers pinch to zoom; Ctrl + wheel zooms. */
 
   function bindCanvas() {
@@ -989,6 +1081,7 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
     cv.addEventListener('pointerup', onPointerUp);
     cv.addEventListener('pointercancel', onPointerUp);
     cv.addEventListener('wheel', onWheel, { passive: false });
+    keepSpots();
     if (camOf()) applyCam(); else fitCam(true);
     titleTruncated();
     bindSplit();
@@ -1060,8 +1153,8 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
     cv.setPointerCapture(ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (pointers.size === 2) { drag = { pinch: pinchOf() }; return; }
-    const shape = ev.target.closest('[data-sel]');
-    drag = { uid: shape ? shape.dataset.sel : null, sx: ev.clientX, sy: ev.clientY, moved: false, cx: shape ? +shape.dataset.cx : 0, cy: shape ? +shape.dataset.cy : 0, camX: c.x, camY: c.y };
+    const shape = ev.target.closest('[data-sel], [data-attr]');
+    drag = { uid: shape ? shape.dataset.sel || shape.dataset.owner : null, attr: shape ? shape.dataset.attr : null, sx: ev.clientX, sy: ev.clientY, moved: false, cx: shape ? +shape.dataset.cx : 0, cy: shape ? +shape.dataset.cy : 0, camX: c.x, camY: c.y };
   }
 
   function onPointerMove(ev) {
@@ -1090,7 +1183,9 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
       applyCam();
       return;
     }
-    moveShape(getWork(cur()).model, drag.uid, drag.cx + dx / c.z, drag.cy + dy / c.z);
+    const to = [drag.cx + dx / c.z, drag.cy + dy / c.z];
+    if (drag.attr) moveAttr(getWork(cur()).model, drag.attr, drag.uid, ...to);
+    else moveShape(getWork(cur()).model, drag.uid, ...to);
     if (!drawFrame) drawFrame = requestAnimationFrame(() => { drawFrame = 0; drawCanvas(); });
   }
 
@@ -1321,6 +1416,7 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
         if (!e) return;
         const i = e.attrs.findIndex((a) => a.uid === el.dataset.a);
         e.attrs.splice(i, 1);
+        if (m.layout) delete m.layout[el.dataset.a];
         touch(w);
         paint();
         const next = e.attrs[Math.min(i, e.attrs.length - 1)];
@@ -1396,6 +1492,7 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
       case 'rm-rattr': {
         if (!r) return;
         r.attrs = r.attrs.filter((a) => a.uid !== el.dataset.a);
+        if (m.layout) delete m.layout[el.dataset.a];
         touch(w);
         paint();
         focusFid(`raa-${r.uid}`);
@@ -1466,7 +1563,7 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
         break;
       case 'reset':
         if (!window.confirm(ex === DRAW ? t('Remove your whole diagram?') : t('Remove your whole model for this exercise?'))) return;
-        work[ex.id] = { model: emptyModel(), hints: 0, result: null, solution: false, sel: null, connect: false, tab: 'ents', title: w.title };
+        work[ex.id] = { model: emptyModel(), hints: 0, result: null, solution: false, sel: null, connect: false, tab: 'ents', title: w.title, logical: { open: false, choice: {} } };
         work[ex.id].sel = firstSel(work[ex.id].model);
         delete cams[ex.id];
         paint();
@@ -1499,6 +1596,34 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
       }
       case 'dl-svg':
         downloadText(`${fileNameOf(w)}.svg`, standaloneSvg(m, w.title.trim() || t('ER diagram')), 'image/svg+xml');
+        return;
+      /* Transform: applies the rules and downloads the logical model; the block below shows the same tables,
+         with their reasons and the design choices (or what is missing, and then there is no file). */
+      case 'logical':
+      case 'dl-logical-sql':
+      case 'logical-freesql': {
+        const r = logicalOf(w);      // the diagram may have changed since the tables were drawn
+        const act = el.dataset.action;
+        const name = `${fileNameOf(w)}-logical`;
+        if (r.problems.length || act === 'logical') {
+          w.logical.open = true;
+          store(ex);
+          rerender();
+          reveal($('#logical-h'));
+        }
+        if (r.problems.length) { announce(t('Complete the diagram to transform it:')); return; }
+        if (act === 'logical') {
+          downloadText(`${name}.drawio`, ErDrawio.logicalXml(r.tables, { title: `${w.title.trim() || t('ER diagram')} · ${t('Logical model')}`, legend: true }), 'application/xml');
+          announce(t('Logical model downloaded: {file}', { file: `${name}.drawio` }));
+        } else if (act === 'dl-logical-sql') downloadText(`${name}.sql`, LogicalSection.sqlFor(logicalTables(r)), 'application/sql');
+        else copyToFreeSql(LogicalSection.sqlFor(logicalTables(r)), el, `${name}.sql`);
+        return;
+      }
+      case 'logical-hide':
+        w.logical.open = false;
+        store(ex);
+        rerender();
+        focusFid('logical');
         return;
       case 'select':
         pick(el.dataset.sel, 'row');
@@ -1623,6 +1748,7 @@ ${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}
     const ex = cur();
     const w = getWork(ex);
     const m = w.model;
+    if (f === 'logical-choice') { w.logical.choice[el.dataset.key] = el.value; store(ex); refreshLogical(w); return; }
     const ent = el.dataset.e ? findEnt(m, el.dataset.e) : null;
     const rel = el.dataset.r ? findRel(m, el.dataset.r) : null;
     const hier = el.dataset.h ? findHier(m, el.dataset.h) : null;

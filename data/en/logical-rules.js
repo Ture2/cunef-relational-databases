@@ -40,7 +40,7 @@ DATA.en.LOGICAL_RULES = [
     summary: 'A **composite** attribute is split into one column per part. A **derived** attribute is left out, because it can be computed.',
     body: [
       'A relational column holds a single atomic value, so a composite attribute such as an address cannot be stored as one column. Its parts (street, city, postal code) become separate columns of the same table.',
-      'A derived attribute (shown with a slash, such as /age) is computed from other data, for example the age from the birth date. Storing it would duplicate information that can go out of date, so it gets no column. A query or a view computes it when needed.',
+      'A derived attribute (drawn as a dashed ellipse; written with a slash in text, such as /age) is computed from other data, for example the age from the birth date. Storing it would duplicate information that can go out of date, so it gets no column. A query or a view computes it when needed.',
     ],
     points: [
       '**Composite** → its parts become columns; the composite name itself disappears.',

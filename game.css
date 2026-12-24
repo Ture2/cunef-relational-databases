@@ -832,8 +832,8 @@ a.wr-tile.is-mixed:hover { background: #ffe27a; }
 
 /* The diploma prints on its own. */
 @media print {
-  body * { visibility: hidden !important; }
-  .wr-cert, .wr-cert * { visibility: visible !important; }
+  body:has(.wr-cert) * { visibility: hidden !important; }
+  body:has(.wr-cert) :is(.wr-cert, .wr-cert *) { visibility: visible !important; }
   .wr-cert { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none; }
   .wr-cert-actions, .wr-send-msg { display: none !important; }
 }

@@ -235,11 +235,56 @@ const toStudent = (v) => v.tables.map((tb) => ({ name: tb.name, cols: tb.cols.fi
   } catch (e) { expect(false, `[${lang}:${ex.id}] ${e.message}`); }
 }));
 
+/* ---- The logical model of any diagram (LogicalEngine.transform) ------------------------------------ */
+section('Logical model of a diagram');
+const shapeOf = (tables) => JSON.stringify(tables.map((tb) => [tb.name, tb.cols.filter((c) => !c.optional).map((c) => [c.name, !!c.pk, !!c.nn || !!c.pk, c.fk && `${c.fk.table}.${c.fk.col}`])]));
+['en', 'es'].forEach((lang) => {
+  DATA[lang].LOGICAL_EXERCISES.forEach((ex) => {
+    const r = LE.transform(ex);
+    expect(!r.problems.length && shapeOf(r.tables) === shapeOf(LE.variants({ ...ex, prefer: undefined })[0].tables), `[${lang}:${ex.id}] transform gives the course's default tables${r.problems.length ? `: ${r.problems.join(' ')}` : ''}`);
+  });
+  // Every official ER model, as the builder holds it.
+  DATA[lang].ER_PRACTICE.forEach((ex) => {
+    const m = E.variants(ex, { logical: DATA[lang].LOGICAL_EXERCISES, en: DATA.en.ER_PRACTICE.find((x) => x.id === ex.id), logicalEn: DATA.en.LOGICAL_EXERCISES })[0].model;
+    const r = LE.transform(E.toModel(E.fromModel(m)));
+    const names = new Set(r.tables.map((tb) => tb.name));
+    const sound = r.tables.every((tb) => tb.cols.some((c) => c.pk) && new Set(tb.cols.map((c) => LE.norm(c.name))).size === tb.cols.length
+      && tb.cols.every((c) => !c.fk || (names.has(c.fk.table) && r.tables.find((x) => x.name === c.fk.table).cols.some((x) => x.pk && x.name === c.fk.col))));
+    expect(!r.problems.length && r.tables.length && sound, `[${lang}:${ex.id}] the official ER model becomes sound tables${r.problems.length ? `: ${r.problems.join(' ')}` : ''}`);
+  });
+});
+{
+  const ent = (id, attrs, weak = false) => ({ id, weak, attrs: attrs.map(([name, kind, parts]) => ({ name, kind, parts })) });
+  const rel = (id, ends, more = {}) => ({ id, ends: ends.map(([entity, card, role]) => ({ entity, card, role })), attrs: [], ...more });
+  const cols = (r, name) => ((r.tables.find((tb) => tb.name === name) || { cols: [] }).cols.map((c) => `${c.name}${c.pk ? '*' : ''}${c.fk ? `>${c.fk.table}` : ''}${c.nn && !c.pk ? '!' : ''}`)).join();
+  const A = ent('A', [['id', 'key'], ['x']]);
+  const B = ent('B', [['id', 'key'], ['age', 'derived']]);
+  const C = ent('C', [['id', 'key']]);
+  const go = (entities, relationships = [], hierarchies = [], choice) => LE.transform({ entities, relationships, hierarchies }, choice);
+  const says = (r, re) => r.problems.length > 0 && !r.tables.length && r.problems.some((p) => re.test(p));
+  expect(says(go([ent('A', [['x']])]), /no key/), 'an entity without a key is reported');
+  expect(says(go([A, ent('W', [['n', 'partial']], true)]), /identifying/), 'a weak entity without its identifying relationship is reported');
+  expect(says(go([A, B], [rel('R', [['A', '(1,1)'], ['B', '(0,N)']], { identifying: true })]), /weak entity/), 'an identifying relationship without a weak entity is reported');
+  expect(says(go([A, ent('S', [['k', 'key']])], [], [{ super: 'A', subs: ['S'] }]), /subtype/), 'a subtype with a key of its own is reported');
+  expect(says(go([ent('P', []), ent('Q', [])], [], [{ super: 'P', subs: ['Q'] }, { super: 'Q', subs: ['P'] }]), /circle/), 'a circle of hierarchies is reported');
+  const w = go([A, ent('W', [['id', 'partial']], true), B], [rel('Has', [['A', '(1,1)'], ['W', '(0,N)']], { identifying: true }), rel('Uses', [['W', '(1,1)'], ['B', '(2,N)']])]);
+  expect(cols(w, 'W') === 'id*>A,id W*' && cols(w, 'B') === 'id*,Uses id>W!,id W>W!' && w.notes.length === 2, `repeated names stay apart, a min of 2 and a derived attribute are noted (${cols(w, 'W')} | ${cols(w, 'B')})`);
+  const tern = go([A, B, C], [rel('T', [['A', '(0,N)'], ['B', '(0,N)'], ['C', '(0,1)']], { attrs: [{ name: 'tag', kind: 'multivalued' }, { name: 'sum', kind: 'derived' }] })], [], { 'ternaryKey:T': 'many' });
+  expect(cols(tern, 'T') === 'id*>A,T id*>B,T id C>C!' && cols(tern, 'TTag') === 'id*>T,T id*>T,tag*', `a ternary of three "id" keys has three columns, and its multivalued attribute a table (${cols(tern, 'T')} | ${cols(tern, 'TTag')})`);
+  const one = [A, B];
+  const r11 = [rel('A', [['A', '(1,1)'], ['B', '(0,1)']])];
+  expect(/^id\*,x,.*>B$/.test(cols(go(one, r11), 'A')) && />A!$/.test(cols(go(one, r11, [], { 'oneToOne:A A B': 'B' }), 'B')), 'the side of a 1:1 key can be chosen');
+  const nest = go([A, ent('S', [['s']]), ent('T', [['t']])], [], [{ super: 'A', subs: ['S'], total: true }, { super: 'S', subs: ['T'], total: true }]);
+  expect(!nest.space.length && nest.tables.length === 3 && cols(nest, 'T') === 'id*>S,t', 'nested hierarchies keep one table per level');
+  const many = go([A, B], Array.from({ length: 24 }, (_, i) => rel(`R${i}`, [['A', '(0,1)'], ['B', '(0,1)']])));
+  expect(many.space.length === 24 && many.tables.length === 2, 'a model with many 1:1 relationships is transformed at once');
+}
+
 /* ---- 4. Translations ------------------------------------------------------------------------------ */
 section('Translations');
 const holes = (s) => (String(s).match(/\{\w+\}/g) || []).sort().join();
 const strings = new Set([...Object.values(E.MSG), ...Object.values(E.RANGE), E.READ, E.READ_N, ...Object.values(E.KIND)]);
-['js/er-practice.js', 'js/er.js', 'js/er-diagram.js', 'js/er-drawio.js', 'js/concept-section.js'].forEach((f) => {
+['js/er-practice.js', 'js/er.js', 'js/er-diagram.js', 'js/er-drawio.js', 'js/concept-section.js', 'js/logical-engine.js'].forEach((f) => {
   const src = readFileSync(join(ROOT, f), 'utf8');
   for (const m of src.matchAll(/\btr?\(\s*'((?:[^'\\]|\\.)*)'/g)) strings.add(m[1].replace(/\\'/g, "'"));
 });
@@ -420,6 +465,84 @@ if (!process.argv.includes('--no-browser')) {
     const [svgDl] = await Promise.all([page.waitForEvent('download'), page.click('[data-action="dl-svg"]')]);
     const svgText = readFileSync(await svgDl.path(), 'utf8');
     expect(/^<\?xml[\s\S]*<svg xmlns=/.test(svgText) && /\.er-ent\s*\{[^}]*fill:\s*rgb|\.er-ent\s*\{[^}]*fill:\s*#/i.test(svgText) && svgText.includes('Supplier') && !/aria-expanded|tabindex|data-sel/.test(svgText), `[${lang}] its image download is a standalone SVG with the diagram styles`);
+    // Attributes are ellipses in the traditional notation; one can be dragged, follows its owner and stays after a reload.
+    const A = (uid, name, kind = '', parts = '') => ({ uid, name, kind, parts });
+    await page.evaluate((model) => {
+      const key = Object.keys(localStorage).find((k) => /er-practice-work/.test(k) && JSON.parse(localStorage[k]).draw);
+      const all = JSON.parse(localStorage[key]);
+      all.draw.model = model;
+      localStorage[key] = JSON.stringify(all);
+    }, {
+      next: 50, hierarchies: [],
+      entities: [
+        { uid: 'e1', name: 'Employee', weak: false, attrs: [A('a1', 'id', 'key'), A('a2', 'address', 'composite', 'street, city'), A('a3', 'phone', 'multivalued'), A('a4', 'age', 'derived'), A('a5', 'born')] },
+        { uid: 'e2', name: 'Relative', weak: true, attrs: [A('a6', 'name', 'partial')] }],
+      relationships: [{ uid: 'r1', name: 'has', identifying: true, ends: [{ entity: 'e1', min: '1', max: '1', role: '' }, { entity: 'e2', min: '0', max: 'N', role: '' }], attrs: [A('a7', 'cost', 'derived')] }],
+    });
+    await page.reload();
+    await page.waitForSelector('#erp-preview [data-attr="a1"]');
+    const marks = await page.evaluate(() => {
+      const g = (id) => document.querySelector(`#erp-preview [data-attr="${id}"]`);
+      const boxes = [...document.querySelectorAll('#erp-preview :is(.er-att, .er-ent, .er-rel)')].map((e) => e.getBBox());
+      return {
+        key: !!g('a1').querySelector('line:not([stroke-dasharray])'), partial: !!g('a6').querySelector('line[stroke-dasharray]'),
+        multi: g('a3').querySelectorAll('ellipse').length === 2, derived: ['a4', 'a7'].every((x) => g(x).querySelector('ellipse[stroke-dasharray]')),
+        plain: g('a5').querySelectorAll('ellipse').length === 1 && !g('a5').querySelector('line'), parts: document.querySelectorAll('#erp-preview .er-att').length === 9,
+        clear: boxes.every((p, i) => boxes.every((q, j) => i === j || p.x >= q.x + q.width || q.x >= p.x + p.width || p.y >= q.y + q.height || q.y >= p.y + p.height)),
+      };
+    });
+    expect(Object.values(marks).every(Boolean), `[${lang}] each kind of attribute has its ellipse and none overlap (${JSON.stringify(marks)})`);
+    // The logical model: the tables follow the diagram and the choices, and download as .drawio and .sql.
+    const grab = async (action) => { const [f] = await Promise.all([page.waitForEvent('download'), page.click(`[data-action="${action}"]`)]); return readFileSync(await f.path(), 'utf8'); };
+    const lx = await grab('logical');
+    const notation = () => page.$eval('#erp-logical', (x) => (x.querySelector('.notation') || x).textContent.replace(/\s+/g, ' '));
+    const lm = await notation();
+    expect(['Employee (id, street, city, born)', 'Relative (id→Employee, name)', 'EmployeePhone (id→Employee, phone)'].every((x) => lm.includes(x)), `[${lang}] the diagram becomes tables (${lm})`);
+    await page.click('#erp-logical [data-keep="sql"] summary');
+    const sql = await grab('dl-logical-sql');
+    expect((lx.match(/er-kind="table"/g) || []).length === 3 && (lx.match(/er-kind="fk"/g) || []).length === 2 && (sql.match(/CREATE TABLE/g) || []).length === 3, `[${lang}] Transform downloads the logical model as .drawio, and its SQL as .sql`);
+    await page.click('#erp-tab-ents');
+    await page.click('.erp-row[data-sel="e1"]');
+    await page.selectOption('[data-fid="ak-e1-a1"]', '');
+    await page.waitForTimeout(550);
+    const undone = !(await page.$('#erp-logical .notation')) && await page.$('#erp-logical .insight li');
+    await page.click('[data-action="logical-hide"]');
+    const hidden = !(await page.isVisible('.erp-logical'));
+    let files = 0;
+    const count = () => { files++; };
+    page.on('download', count);
+    await page.click('[data-action="logical"]');
+    await page.waitForTimeout(300);
+    page.off('download', count);
+    expect(await page.$('#erp-logical .insight li') && await page.evaluate(() => document.activeElement.id === 'logical-h') && hidden && !files, `[${lang}] transforming an incomplete diagram gives no file and opens the logical model block with what is missing`);
+    await page.selectOption('[data-fid="ak-e1-a1"]', 'key');
+    await page.waitForTimeout(550);
+    expect(undone && await notation() === lm, `[${lang}] without a key it says what is missing, and the tables come back with it`);
+    await page.click('[data-action="close-insp"]');
+    // Two tables that refer to each other: the second key is added once both exist.
+    const cyc = await page.evaluate(() => LogicalSection.sqlFor([{ name: 'A', cols: [{ name: 'a', pk: true, fk: '' }, { name: 'b', fk: 'B.b' }] }, { name: 'B', cols: [{ name: 'b', pk: true, fk: '' }, { name: 'a', fk: 'A.a' }] }]));
+    expect((cyc.match(/ALTER TABLE \w+ ADD FOREIGN KEY/g) || []).length === 1 && (cyc.match(/FOREIGN KEY/g) || []).length === 2, `[${lang}] a circular pair of foreign keys uses ALTER TABLE`);
+    const at = (sel) => page.$eval(`#erp-preview ${sel}`, (g) => [+g.dataset.cx, +g.dataset.cy]);
+    const dragBy = async (sel, dx, dy) => {
+      await page.$eval('#erp-preview', (c) => c.scrollIntoView({ block: 'center' }));
+      const b = await page.locator(`#erp-preview ${sel}`).boundingBox();
+      await page.mouse.move(b.x + b.width / 2, b.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2 + dx, b.y + 5 + dy, { steps: 4 });
+      await page.mouse.up();
+      await page.waitForTimeout(60);
+    };
+    const [p0, q0] = [await at('[data-attr="a5"]'), await at('[data-attr="a6"]')];
+    await dragBy('[data-attr="a5"]', -20, -25);
+    const [p1, o1] = [await at('[data-attr="a5"]'), await at('[data-sel="e1"]')];
+    await dragBy('[data-sel="e1"]', -20, 15);
+    const [p2, o2, q2] = [await at('[data-attr="a5"]'), await at('[data-sel="e1"]'), await at('[data-attr="a6"]')];
+    const near = (a, b) => Math.abs(a - b) <= 2;
+    expect(p1[1] < p0[1] - 5 && o2[1] > o1[1] + 5 && near(p2[0] - p1[0], o2[0] - o1[0]) && near(p2[1] - p1[1], o2[1] - o1[1]) && near(q2[0], q0[0]) && near(q2[1], q0[1]), `[${lang}] a dragged ellipse follows its entity, and the other entity's stay put (${JSON.stringify({ p0, p1, p2, o1, o2, q0, q2 })})`);
+    await page.reload();
+    await page.waitForSelector('#erp-preview [data-attr="a5"]');
+    const p3 = await at('[data-attr="a5"]');
+    expect(near(p3[0], p2[0]) && near(p3[1], p2[1]), `[${lang}] a dragged ellipse stays where it was after a reload`);
     await page.goto(`${base}#/relational/er/cardinality`);
     await page.waitForSelector('.concept-practice');
     expect(await page.$('.concept-practice a[href^="#/relational/er/practice/"]'), `[${lang}] the cardinality card links to an exercise`);
@@ -430,7 +553,8 @@ if (!process.argv.includes('--no-browser')) {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow <= 1, `[${lang}] no horizontal page scroll on a phone (${overflow}px)`);
     await page.click('[data-action="edit-mode"][data-mode="list"]');
-    await page.click('#erp-preview [data-kind="relationship"]');
+    await page.click('#erp-tab-rels');
+    await page.click('.erp-row[data-sel]');
     const overflowList = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflowList <= 1 && await page.$('.erp-inline .erp-rel'), `[${lang}] no horizontal page scroll on a phone with a form open in the list (${overflowList}px)`);
     await page.click('[data-action="edit-mode"][data-mode="diagram"]');
