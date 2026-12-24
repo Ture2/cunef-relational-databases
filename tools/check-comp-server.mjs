@@ -10,8 +10,9 @@
 // PART 2, end to end against the LOCAL stack (with --e2e; needs `npx supabase start --workdir ..` and Docker):
 // uploads the bank (comp-upload --local), creates users through the local auth admin API and one through the
 // email code (Mailpit), and checks RLS, the @cunef.edu hook, the daily limit, expiry, the rate limit, teacher-only
-// ops, test attempts, a won attempt giving a badge and a lost one not, and that no student response ever contains
-// a solution (compared with the private files).
+// ops, test attempts, a won attempt giving a badge and a lost one not, groups per teacher (two teachers who never
+// see each other's groups, students or attempts), archive and restore, invitations by code (join and its refusals),
+// and that no student response ever contains a solution (compared with the private files).
 //
 //   cd tools && node check-comp-server.mjs            part 1
 //   cd tools && node check-comp-server.mjs --e2e      parts 1 and 2 (VERBOSE=1 prints the passing checks)
@@ -360,7 +361,7 @@ async function e2e() {
   const s4 = await user('s4');
 
   // RLS: a student reads nothing but their own profile.
-  for (const t of ['comp_questions', 'comp_meta', 'attempts', 'answers', 'badges']) {
+  for (const t of ['comp_questions', 'comp_meta', 'attempts', 'answers', 'badges', 'comp_groups']) {
     r = await req('GET', `/rest/v1/${t}?select=*`, { jwt: s1.jwt });
     expect(r.status >= 400 || (Array.isArray(r.data) && !r.data.length), `RLS: a student cannot read ${t} (HTTP ${r.status})`);
     r = await req('GET', `/rest/v1/${t}?select=*`);
@@ -537,11 +538,11 @@ async function e2e() {
   expect(atl.length >= 2 && atl.every((x, i) => i === 0 || atl[i - 1].started_at >= x.started_at),'t-list attempts: newest first');
   r = await comp(T.jwt, { op: 't-csv' });
   const sumLines = (r.data.csv || '').trim().split('\n');
-  expect(sumLines[0].startsWith('email,name,role,select_badge,select_attempts,select_best_rung,select_tests,insert_badge') && sumLines[0].endsWith(',badges,all_five'), 't-csv summary: the header');
+  expect(sumLines[0].startsWith('email,name,role,select_badge,select_attempts,select_best_rung,select_tests,insert_badge') && sumLines[0].endsWith(',badges,all_five,group'), 't-csv summary: the header (the group last, §17)');
   expect(sumLines.some((l) => l.startsWith(`${s1.email},Student One,student,`)) && sumLines.some((l) => l.startsWith(`${T.email},`) && l.includes(',teacher,')), 't-csv summary: a line per account, students and teachers, with the role');
   r = await comp(T.jwt, { op: 't-csv', kind: 'answers' });
   const ansLines = (r.data.csv || '').trim().split('\n');
-  expect(ansLines[0] === 'role,email,name,attempt_id,mode,db,test,status,rung,prize,badge,started_at,deadline,finished_at,minutes,used_clause,used_template,used_review,level,question_id,ok,reason,shown_at,answered_at,seconds,runs,flags,bank_version,sql', 't-csv answers: the header');
+  expect(ansLines[0] === 'role,email,name,attempt_id,mode,db,test,status,rung,prize,badge,started_at,deadline,finished_at,minutes,used_clause,used_template,used_review,level,question_id,ok,reason,shown_at,answered_at,seconds,runs,flags,bank_version,group,sql', 't-csv answers: the header (the group before sql, §17)');
   expect(ansLines.filter((l) => l.includes(A.id)).length >= 15 && ansLines.some((l) => l.includes(TT.id) && l.includes(',yes,') && l.startsWith('teacher,')), 't-csv answers: every answer of the won attempt, and the teacher\'s test attempt');
 
   // Fail closed: the engine refuses to grade a non-main_only question without the hidden dataset.
@@ -659,12 +660,159 @@ async function e2e() {
   r = await comp(T.jwt, { op: 't-csv' });
   expect(r.data.csv.includes(`"'=HYPERLINK(""http://x"",""y"")"`) && !/,=HYPERLINK/.test(r.data.csv), 't-csv: a name starting with = is written as text (leading quote)');
 
+  await groupsE2E({ comp, svc, req, err, user, s1, s2, s4, T, A, ts, wait });
+
   // No student response ever carried a solution (compared with the private files).
   const norm = (s) => String(s).replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
   const all = norm(studentText.join('\n'));
   const leaks = [...QALL.values()].filter((q) => all.includes(norm(JSON.stringify(q.solution).slice(1, -1))) || all.includes(norm(q.solution)));
   expect(studentText.length > 40 && !leaks.length, `no student response contains a solution (${studentText.length} responses${leaks.length ? `; LEAK ${leaks.map((q) => q.id).join(' ')}` : ''})`);
   expect(!/"(solution|ids|traps|alts|hidden_setup|main_setup|keywords)"/.test(studentText.join('')), 'no student response has a solution, ids, traps, alts, keywords or dataset field');
+}
+
+/* Groups per teacher, archive, invitations (docs/game-quiz.md §19), through the real function. */
+async function groupsE2E({ comp, svc, req, err, user, s1, s2, s4, T, A, ts, wait }) {
+  section('Groups: owners, archive, invitations (§19)');
+  const reason = (r) => (r.data && r.data.error ? r.data.error.reason || null : null);
+  const CODE = /^[A-HJKMNP-Z2-9]{8}$/;
+  const T2 = await user('teacher2');
+  let r = await svc('PATCH', `profiles?email=eq.${encodeURIComponent(T2.email)}`, { role: 'teacher' }, { Prefer: 'return=representation' });
+  expect(T2.jwt && r.status === 200 && r.data.length === 1, 'a second teacher signs in and gets the role');
+  const s7 = await user('s7');
+  const s5 = await user('s8');   // the rate limit of join
+  const gname = `Group ${ts}`;
+  r = await comp(T.jwt, { op: 't-group-create', name: gname });
+  const gA = r.data.groups && r.data.groups.find((g) => g.id === r.data.id);
+  expect(gA && gA.mine && gA.owner && gA.owner.id === T.id && CODE.test(gA.invite_code) && gA.invite_on && !gA.archived, `the teacher creates a group: theirs, with an invite code (${gA && gA.invite_code}), invitations on`);
+  r = await comp(T2.jwt, { op: 't-group-create', name: gname });
+  const gB = r.data.groups && r.data.groups.find((g) => g.id === r.data.id);
+  expect(gB && gB.mine && gB.invite_code !== gA.invite_code, 'a second teacher may use the same name: names are unique per teacher');
+  r = await comp(T.jwt, { op: 't-group-create', name: gname.toUpperCase() });
+  expect(err(r) === 'state', 'the same teacher cannot repeat a name (case-insensitive)');
+  r = await comp(T.jwt, { op: 't-list' });
+  expect(r.data.groups.some((g) => g.id === gA.id) && !r.data.groups.some((g) => g.id === gB.id), 't-list: a teacher sees their own group, not the other teacher\'s');
+  expect(!r.data.students.some((x) => x.email === T2.email), 't-list: a teacher does not see the other teacher\'s account');
+
+  // Join with the link's code: as typed (lower case, a hyphen) it still works; the answer names the group and teacher.
+  const pretty = (c) => `${c.slice(0, 4)}-${c.slice(4)}`.toLowerCase();
+  r = await comp(s1.jwt, { op: 'join', code: pretty(gA.invite_code) });
+  expect(r.status === 200 && r.data.joined && r.data.joined.group.id === gA.id && r.data.joined.group.name === gname && !r.data.joined.already && r.data.joined.owner && r.data.access && r.data.access.open && r.data.access.group.id === gA.id,
+    `a student joins with the code (as "${pretty(gA.invite_code)}"): the group, its teacher (${r.data.joined && r.data.joined.owner}), access open`);
+  expect(!/invite_code|owner_id/.test(r.text), 'the join answer carries no code or owner id');
+  r = await comp(s1.jwt, { op: 'join', code: gA.invite_code });
+  expect(r.status === 200 && r.data.joined.already === true, 'joining the same group again says so (already)');
+  r = await comp(s2.jwt, { op: 'join', code: gB.invite_code });
+  expect(r.status === 200 && r.data.joined.group.id === gB.id, 'another student joins the second teacher\'s group');
+  r = await comp(s2.jwt, { op: 'join', code: gA.invite_code });
+  expect(err(r) === 'state' && reason(r) === 'other-group' && !r.text.includes(gname), 'already in another group: refused (other-group), naming no group');
+  r = await comp(T.jwt, { op: 'join', code: gA.invite_code });
+  expect(err(r) === 'forbidden' && reason(r) === 'teacher', 'a teacher cannot join a group');
+  r = await comp(s7.jwt, { op: 'join', code: 'ZZZZ-ZZZZ' });
+  expect(err(r) === 'not-found' && reason(r) === 'unknown', 'an unknown code: not-found (unknown)');
+  r = await comp(s7.jwt, { op: 'join', code: 'O0I1L' });
+  expect(err(r) === 'not-found' && reason(r) === 'unknown', 'a malformed code: not-found (unknown)');
+  r = await comp(s7.jwt, { op: 'join' });
+  expect(err(r) === 'bad-request', 'join without a code: bad-request');
+  r = await req('POST', '/rest/v1/rpc/comp_join', { jwt: s7.jwt, body: { p_user: s7.id, p_code: gA.invite_code, p_max: 99, p_window_s: 1 } });
+  expect(r.status >= 400, `RLS: a student cannot call comp_join directly (HTTP ${r.status})`);
+
+  // Invitations off, a new code.
+  r = await comp(T.jwt, { op: 't-group-update', id: gA.id, inviteOn: false });
+  expect(r.data.groups && r.data.groups.find((g) => g.id === gA.id).invite_on === false, 'the teacher turns the invitation off');
+  r = await comp(s7.jwt, { op: 'join', code: gA.invite_code });
+  expect(err(r) === 'not-found' && reason(r) === 'off' && !r.text.includes(gname), 'invitations off: refused (off), naming no group');
+  r = await comp(T.jwt, { op: 't-group-update', id: gA.id, inviteOn: true, newCode: true });
+  const gA2 = r.data.groups && r.data.groups.find((g) => g.id === gA.id);
+  expect(gA2 && gA2.invite_on && CODE.test(gA2.invite_code) && gA2.invite_code !== gA.invite_code, `on again, with a new code (${gA2 && gA2.invite_code})`);
+  r = await comp(s7.jwt, { op: 'join', code: gA.invite_code });
+  expect(err(r) === 'not-found' && reason(r) === 'unknown', 'the old code no longer works');
+  r = await comp(s7.jwt, { op: 'join', code: gA2.invite_code });
+  expect(r.status === 200 && r.data.joined.group.id === gA.id, 'the new code works');
+
+  // Two teachers: neither sees the other's students, attempts, oral check or CSV rows; every op refuses them.
+  r = await comp(T2.jwt, { op: 't-list' });
+  const l2 = r.data;
+  expect(!l2.students.some((x) => x.user_id === s1.id || x.user_id === s7.id) && l2.students.some((x) => x.user_id === s2.id && x.group_id === gB.id), 't-list (teacher 2): not the students of teacher 1\'s group; their own student with the group');
+  expect(!l2.attempts.some((x) => x.user_id === s1.id || x.user_id === T.id), 't-list (teacher 2): none of their attempts, nor teacher 1\'s tests');
+  expect(l2.students.some((x) => x.user_id === s4.id && !x.group_id), 't-list (teacher 2): the students in no group are listed (to add newcomers by hand)');
+  r = await comp(T2.jwt, { op: 't-attempt', attemptId: A.id });
+  expect(err(r) === 'not-found', 't-attempt of another teacher\'s student: not-found');
+  r = await comp(T2.jwt, { op: 't-oral', userId: s1.id });
+  expect(err(r) === 'not-found', 't-oral of another teacher\'s student: not-found');
+  r = await comp(T2.jwt, { op: 't-csv' });
+  expect(r.data.csv && !r.data.csv.includes(s1.email) && !r.data.csv.includes(T.email) && r.data.csv.includes(s2.email), 't-csv summary (teacher 2): no row of teacher 1\'s students or account');
+  r = await comp(T2.jwt, { op: 't-csv', kind: 'answers' });
+  expect(r.data.csv && !r.data.csv.includes(A.id) && !r.data.csv.includes(s1.email), 't-csv answers (teacher 2): none of teacher 1\'s students\' answers');
+  for (const [op, body] of [['t-group-update', { id: gA.id, name: 'Mine now' }], ['t-group-update', { id: gA.id, closesAt: 'now' }], ['t-group-update', { id: gA.id, newCode: true }], ['t-group-delete', { id: gA.id }], ['t-group-assign', { groupId: gA.id, userIds: [s4.id] }]]) {
+    r = await comp(T2.jwt, { op, ...body });
+    expect(err(r) === 'not-found', `${op} ${Object.keys(body).filter((k) => k !== 'id').join(',')} on another teacher's group: not-found`);
+  }
+  r = await comp(T2.jwt, { op: 't-group-assign', groupId: gB.id, userIds: [s1.id] });
+  expect(err(r) === 'forbidden', 't-group-assign of another teacher\'s student: forbidden (nothing moves)');
+  r = await comp(T2.jwt, { op: 't-group-assign', groupId: null, userIds: [s1.id, s2.id] });
+  expect(err(r) === 'forbidden', 't-group-assign to no group with one foreign student: forbidden (nothing moves)');
+  r = await svc('GET', `profiles?user_id=in.(${s1.id},${s2.id})&select=user_id,group_id`);
+  expect(r.data.find((x) => x.user_id === s1.id).group_id === gA.id && r.data.find((x) => x.user_id === s2.id).group_id === gB.id, 'after the refusals, both students are still in their groups');
+  r = await comp(T2.jwt, { op: 'start', mode: 'select', test: true });
+  const T2A = r.data.attempt;
+  r = await comp(T2.jwt, { op: 't-list' });
+  expect(T2A && r.data.attempts.some((x) => x.id === T2A.id && x.test), 'a teacher\'s own test attempt stays visible to them');
+  r = await comp(T.jwt, { op: 't-list' });
+  const l1 = r.data;
+  expect(!l1.attempts.some((x) => x.id === T2A.id) && !l1.students.some((x) => x.user_id === s2.id) && l1.students.some((x) => x.user_id === s1.id && x.group_id === gA.id), 't-list (teacher 1): not teacher 2\'s test nor their student; their own student with the group');
+  r = await comp(T.jwt, { op: 't-attempt', attemptId: T2A.id });
+  expect(err(r) === 'not-found', 't-attempt of another teacher\'s test attempt: not-found');
+  r = await comp(T.jwt, { op: 't-attempt', attemptId: A.id });
+  expect(r.status === 200 && r.data.questions.length === 15, 't-attempt of the teacher\'s own student: shown');
+  await comp(T2.jwt, { op: 'walk', attemptId: T2A.id });
+
+  // Archive: closed whatever closes_at says, kept; Restore puts closes_at back as it was. No new members meanwhile.
+  const later = new Date(Date.now() + 3 * 86400000).toISOString();
+  r = await comp(T.jwt, { op: 't-group-update', id: gA.id, closesAt: later });
+  const sched = r.data.groups.find((g) => g.id === gA.id).closes_at;
+  r = await comp(T.jwt, { op: 't-group-update', id: gA.id, archived: true });
+  const ga = r.data.groups.find((g) => g.id === gA.id);
+  expect(ga && ga.archived && ga.closed && ga.archived_at && ga.closes_at === sched, 'archive: the group is archived and closed, its scheduled close kept');
+  r = await comp(s1.jwt, { op: 'status' });
+  expect(r.data.access && r.data.access.open === false && r.data.access.archived === true && r.data.access.group.id === gA.id && Date.parse(r.data.access.closesAt) <= Date.now() + 5000, 'status: the student of an archived group is closed (closesAt = since when)');
+  r = await comp(s1.jwt, { op: 'start', mode: 'delete' });
+  expect(err(r) === 'closed', 'start in an archived group: closed');
+  r = await comp(s1.jwt, { op: 'my-stats' });
+  expect(r.status === 200, 'my-stats still answers in an archived group');
+  r = await comp(s4.jwt, { op: 'join', code: gA2.invite_code });
+  expect(err(r) === 'not-found' && reason(r) === 'off', 'an archived group\'s code: refused (off)');
+  r = await comp(T.jwt, { op: 't-group-assign', groupId: gA.id, userIds: [s4.id] });
+  expect(err(r) === 'state', 'Move into an archived group: refused');
+  for (const body of [{ closesAt: null }, { inviteOn: true }, { newCode: true }]) {
+    r = await comp(T.jwt, { op: 't-group-update', id: gA.id, ...body });
+    expect(err(r) === 'state' && reason(r) === 'archived', `an archived group refuses ${Object.keys(body)[0]} (restore it first)`);
+  }
+  r = await comp(T.jwt, { op: 't-list' });
+  expect(r.data.students.some((x) => x.user_id === s1.id && x.group_id === gA.id) && r.data.attempts.some((x) => x.id === A.id), 'an archived group keeps its students and their attempts (t-list)');
+  r = await comp(T.jwt, { op: 't-group-update', id: gA.id, archived: false });
+  const gr = r.data.groups.find((g) => g.id === gA.id);
+  expect(gr && !gr.archived && !gr.closed && gr.closes_at === sched, 'restore: the group is back, with its scheduled close as it was');
+  r = await comp(s1.jwt, { op: 'status' });
+  expect(r.data.access.open === true && r.data.access.closesAt === sched, 'after the restore the student can play again (until the scheduled close)');
+  // A closed (not archived) group can be joined: the student then sees the closed screen.
+  await comp(T.jwt, { op: 't-group-update', id: gA.id, closesAt: 'now' });
+  r = await comp(s4.jwt, { op: 'join', code: gA2.invite_code });
+  expect(r.status === 200 && r.data.access && r.data.access.open === false, 'a closed group can be joined; the answer says it is closed');
+  await comp(T.jwt, { op: 't-group-update', id: gA.id, closesAt: null });
+
+  // The rate limit of join: 10 tries per 10 minutes per student, whatever their result.
+  let last = null;
+  for (let i = 0; i < 11; i++) last = await comp(s5.jwt, { op: 'join', code: 'ZZZZZZZZ' });
+  expect(err(last) === 'limit' && reason(last) === 'join-limit', `the 11th try in 10 minutes is refused (${err(last)} ${reason(last)})`);
+  r = await comp(s5.jwt, { op: 'join', code: gA2.invite_code });
+  expect(err(r) === 'limit', 'even with a good code, until the window passes');
+
+  // Delete: its students are in no group, visible to every teacher again.
+  r = await comp(T.jwt, { op: 't-group-delete', id: gA.id });
+  r = await comp(T2.jwt, { op: 't-list' });
+  expect(r.data.students.some((x) => x.user_id === s1.id && !x.group_id), 'after the group is deleted its students are in no group, and the other teacher sees them');
+  await comp(T2.jwt, { op: 't-group-delete', id: gB.id });
+  await wait(10);
 }
 
 console.log(`\n${good} passed, ${bad} failed`);

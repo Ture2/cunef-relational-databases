@@ -145,6 +145,19 @@ Move them into it, then Close now, or set **Close automatically on** a date and 
 always play; a closed group's students can still sign in and see their attempts (`docs/game-quiz.md` §17). The
 groups need the migration `20261210120000_comp_groups.sql` (step 5) and the new function (step 6).
 
+**Group owners, archive and invitations (`docs/game-quiz.md` §19):** each teacher sees only their own groups,
+their students and the students in no group; a group can be archived (closed and hidden, data kept) and restored;
+each group has an invitation link and code. It ships as the migration `20261219130000_comp_groups_owner_archive_invite.sql`,
+a new `comp` function and a new page, in that order (the new function reads the new columns; the old page keeps
+working against the new function meanwhile). With the automatic deploy above, merging it into `main` does exactly
+that once you approve the server job. By hand: `db push --remote` (step 5), then `supabase-sync` and `functions
+deploy comp` (step 6), then the site.
+- The groups that already exist go to the only teacher if there is exactly one; otherwise they stay shared by every
+  teacher. Check with `select name, owner_id from public.comp_groups;` in the SQL Editor, and set `owner_id` by hand
+  if you want them owned.
+- Check: Teacher mode → Groups → a group shows its code and link; open the link in a private window with a student
+  account.
+
 **After the course (retention):** once grades and oral checks are closed, open `supabase/purge.sql`, set the
 cut-off date on its first line and run it in the SQL Editor: it deletes the attempts and answers started before
 that date and keeps the badges. Deleting a user in Authentication → Users deletes everything of that student.

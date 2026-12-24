@@ -20,7 +20,9 @@
 //      and drop blocked and counted, Run local, Key clause, a refusal at no cost, the rescue and Review, a loss, a
 //      new draw), expiry, the daily limit, the million played with the private solutions (the certificate, the
 //      badge on the tile and in the database), no private solution in the DOM, the storage or any response of the
-//      comp function; teacher mode (a student refused; the list, an attempt with its references and flags, Pick 2,
+//      comp function; groups (§19): the invitation block, the student's link → sign-in → joined, the refusals,
+//      archive and restore, a second teacher's group and student not shown; teacher mode (a student refused; the
+//      list, an attempt with its references and flags, Pick 2,
 //      CSV, a test attempt with Jump and Force and no badge); 390 px. Skipped with a message when Docker, the
 //      stack, the private bank or jsDelivr is missing.
 // Run from tools/: node check-game.mjs [en|es] [--comp]  (default both languages; SHOTS=<dir> saves screenshots;
@@ -1092,6 +1094,190 @@ for (const lang of LANGS) {
       await page.waitForSelector('#wr-login-email, #wr-modes .wr-tile.is-comp, .wr-srv-off, .wr-id', { timeout: 30000 });
     };
 
+    /* Groups per teacher, archive, invitations (docs/game-quiz.md §19), in the teacher's signed-in page: the
+       invitation block (code, link, Copy link, off/on, New code confirmed, Esc), a student's link → sign-in → joined,
+       the refusals (bad code, archived, already in another group), archive and restore (closed for the student), a
+       second teacher's group and student never shown; 1440 and 390 px. */
+    const apiUser = async (email) => {
+      const seen = new Set((await mailSearch(email)).map((x) => x.ID));
+      await otpGap(email);
+      const H = { apikey: STACK.ANON, 'Content-Type': 'application/json' };
+      await fetch(`${STACK.API}/auth/v1/otp`, { method: 'POST', headers: H, body: JSON.stringify({ email, create_user: true }) });
+      const code = await mailCode(email, seen);
+      const v = await fetch(`${STACK.API}/auth/v1/verify`, { method: 'POST', headers: H, body: JSON.stringify({ type: 'email', email, token: code }) }).then((r) => r.json()).catch(() => ({}));
+      return { id: v.user && v.user.id, token: v.access_token, email };
+    };
+    const groupsChecks = async (page, problems) => {
+      const G = `${L} groups:`;
+      const shot = async (pg, name, width) => { if (SHOTS) { await pg.mouse.move(0, 0); await pg.screenshot({ path: `${SHOTS}/${name}-${width}-${lang}.png`, fullPage: true }); } };
+      const tok = (await sessionOf(page)).token;
+      const me = (await sessionOf(page)).id;
+      const owner = ((await svc('GET', `profiles?user_id=eq.${me}&select=name,email`)).data[0] || {});
+      const ownerName = owner.name || owner.email;
+      // Out of the test attempt (← Modes goes back to teacher mode), then the Groups tab.
+      if (await page.$('[data-fid="game-modes"]:not([disabled])')) await page.click('[data-fid="game-modes"]');
+      else await page.goto(`${base}#/game/profesor`);
+      await readyView(page, 'teacher');
+      await page.waitForSelector('[data-fid="game-teacher-tab-groups"]', { timeout: 30000 });
+      await page.click('[data-fid="game-teacher-tab-groups"]');
+      await page.waitForSelector('#wr-gnew', { timeout: 30000 });
+      const gname = `Invite ${ts}`;
+      await page.fill('#wr-gnew', gname);
+      await page.click('[data-fid="game-group-create"]');
+      await page.waitForFunction((n) => [...document.querySelectorAll('#wr-glist .wr-person-n')].some((x) => x.textContent === n) && document.querySelector('#wr-ginv-link'), gname, { timeout: 20000 });
+      const inv = await page.evaluate(() => ({ cells: [...document.querySelectorAll('.wr-ginv .wr-code8 .wr-cc')].map((c) => c.textContent).join(''), link: document.getElementById('wr-ginv-link').value, label: document.querySelector('.wr-ginv .wr-code8').getAttribute('aria-label') }));
+      const code = inv.cells;
+      expect(/^[A-HJKMNP-Z2-9]{8}$/.test(code) && inv.link.endsWith(`#/game/unirse/${code}`) && inv.link.startsWith(new URL(base).origin), `${G} a new group shows its invitation: the code in 8 cells (${code}) and the link (${inv.link})`);
+      expect(inv.label === await tr(page, 'Invitation code {code}', { code: code.split('').join(' ') }), `${G} the code cells are read out letter by letter ("${inv.label}")`);
+      const gid = await page.evaluate((n) => (document.querySelector(`#wr-glist .wr-gitem[aria-current="true"]`) || { dataset: {} }).dataset.value, gname);
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+      await page.click('[data-fid="game-group-copy"]');
+      const copied = await page.waitForFunction((w) => (document.querySelector('[data-fid="game-group-copy"]') || {}).textContent === w, await tr(page, 'Copied'), { timeout: 3000 }).then(() => true, () => false);
+      const clip = await page.evaluate(() => navigator.clipboard.readText().catch(() => '')).catch(() => '');
+      expect(copied && (!clip || clip === inv.link), `${G} Copy link copies the link ("${clip ? 'clipboard ok' : 'button says Copied'}")`);
+      await shot(page, 'groups-invite', 1440);
+
+      // New code: confirmed inline; Esc closes the confirmation and the focus goes back to New code.
+      await page.click('[data-fid="game-group-newcode"]');
+      expect(await page.$('[data-fid="game-group-newcode-yes"]') !== null, `${G} New code asks for confirmation first`);
+      await page.keyboard.press('Escape');
+      const esc1 = await page.evaluate(() => ({ open: !!document.querySelector('[data-fid="game-group-newcode-yes"]'), focus: document.activeElement && document.activeElement.dataset.fid }));
+      expect(!esc1.open && esc1.focus === 'game-group-newcode', `${G} Esc closes the confirmation, the focus back on New code (${esc1.focus})`);
+      await page.click('[data-fid="game-group-newcode"]');
+      await page.click('[data-fid="game-group-newcode-yes"]');
+      await page.waitForFunction((c) => { const el = document.getElementById('wr-ginv-link'); return el && !el.value.endsWith(c) && !document.querySelector('[data-fid="game-group-newcode-yes"]'); }, code, { timeout: 20000 }).catch(() => {});
+      const code2 = await page.$$eval('.wr-ginv .wr-code8 .wr-cc', (l) => l.map((c) => c.textContent).join(''));
+      expect(code2 !== code && /^[A-HJKMNP-Z2-9]{8}$/.test(code2), `${G} New code replaces the code (${code} → ${code2})`);
+      // Invitations off and on.
+      await page.click('[data-fid="game-group-invite"]');
+      await page.waitForSelector('.wr-ginv.is-off', { timeout: 20000 }).catch(() => {});
+      const off = await page.evaluate(() => ({ off: !!document.querySelector('.wr-ginv.is-off .wr-code8.is-off'), link: !!document.getElementById('wr-ginv-link'), focus: document.activeElement && document.activeElement.dataset.fid }));
+      expect(off.off && !off.link && off.focus === 'game-group-invite', `${G} Turn invitations off: the code greys out, no link to copy, the focus stays on the switch`);
+      await shot(page, 'groups-invite-off', 1440);
+      await page.click('[data-fid="game-group-invite"]');
+      await page.waitForSelector('#wr-ginv-link', { timeout: 20000 }).catch(() => {});
+      expect(await page.$('.wr-ginv.is-off') === null, `${G} Turn invitations on again`);
+
+      // A student opens the link (lower case, with a hyphen), signs in with the email code, writes a name: joined.
+      const S = await open(lang, { comp: local });
+      const sEmail = `inv-${ts}@cunef.edu`;
+      await S.page.goto(`${base}#/game/unirse/${code2.slice(0, 4).toLowerCase()}-${code2.slice(4).toLowerCase()}`);
+      await readyView(S.page, 'join');
+      await S.page.waitForSelector('#wr-login-email', { timeout: 30000 });
+      const pre = await S.page.evaluate(() => ({ hash: location.hash, cells: [...document.querySelectorAll('.wr-join .wr-cc')].map((c) => c.textContent).join(''), kept: JSON.parse(localStorage.getItem('game-comp-join') || 'null') }));
+      expect(pre.hash === '#/game/unirse' && pre.cells === code2 && pre.kept && pre.kept.code === code2, `${G} the link opens the join screen: the code shown and kept (localStorage), the address without it`);
+      await shot(S.page, 'join-invite', 1440);
+      await signIn(S.page, sEmail, 'Inés Vidal');
+      await S.page.waitForSelector('#wr-joined-h', { timeout: 30000 }).catch(() => {});
+      const done = await S.page.evaluate(() => ({ hash: location.hash, h: (document.getElementById('wr-joined-h') || {}).textContent || '', tiles: document.querySelectorAll('#wr-modes .wr-tile.is-comp').length, kept: localStorage.getItem('game-comp-join') }));
+      const want = await tr(S.page, 'You joined {group} ({teacher}).', { group: gname, teacher: ownerName });
+      expect(done.hash === '#/game' && flat(done.h) === flat(want) && done.tiles === 5 && !done.kept, `${G} after the sign-in and the name: "${flat(done.h)}", then the tiles; the code forgotten`);
+      const sid = (await sessionOf(S.page)).id;
+      const prof = (await svc('GET', `profiles?user_id=eq.${sid}&select=group_id`)).data[0];
+      expect(prof && prof.group_id === gid, `${G} the student is in the group (profiles.group_id)`);
+      await shot(S.page, 'join-done', 1440);
+
+      // Refusals: a code that does not exist; the teacher's other group (already in a group); then archived.
+      await S.page.goto(`${base}#/game/unirse/ZZZZ-ZZZZ`);
+      await S.page.waitForSelector('.wr-join.is-err', { timeout: 30000 }).catch(() => {});
+      expect(flat(await S.page.textContent('#wr-join-h').catch(() => '')) === flat(await tr(S.page, 'This code does not work')) && await S.page.$('#wr-join-code') !== null, `${G} an unknown code: "This code does not work", with a field to type it again`);
+      await shot(S.page, 'join-error', 1440);
+      const other = await compApi(tok, { op: 't-group-create', name: `Other ${ts}` });
+      const og = other.data.groups.find((g) => g.id === other.data.id);
+      await S.page.fill('#wr-join-code', og.invite_code.toLowerCase());
+      await S.page.keyboard.press('Enter');
+      await S.page.waitForFunction((w) => (document.getElementById('wr-join-h') || {}).textContent === w, await tr(S.page, 'You are already in a group'), { timeout: 20000 }).then(() => true, () => false)
+        .then((ok) => expect(ok, `${G} a code typed in the field, of another group: "You are already in a group"`));
+      await shot(S.page, 'join-other-group', 1440);
+
+      // Archive (teacher's page): the group leaves the list for Archived (n), its sign is Closed, Restore is offered.
+      await page.click(`[data-fid="game-group-${gid}"]`);
+      await page.click('[data-fid="game-group-archive"]');
+      await page.waitForSelector('[data-fid="game-group-restore"]', { timeout: 20000 }).catch(() => {});
+      const arch = await page.evaluate((id) => ({
+        main: !!document.querySelector(`#wr-glist [data-fid="game-group-${id}"]`), inArch: !!document.querySelector(`#wr-garch-list [data-fid="game-group-${id}"]`),
+        toggle: (document.querySelector('[data-fid="game-group-archived"]') || { getAttribute: () => null }).getAttribute('aria-expanded'), sign: !!document.querySelector('.wr-gate.is-archived .wr-sign.is-closed'),
+        inv: !!document.querySelector('.wr-ginv'), focus: document.activeElement && document.activeElement.dataset.fid, move: [...document.querySelectorAll('#wr-gmove option')].map((o) => o.value),
+      }), gid);
+      expect(!arch.main && arch.inArch && arch.toggle === 'true' && arch.sign && !arch.inv && arch.focus === 'game-group-restore', `${G} Archive: out of the list, under Archived (open), the red sign, no invitation, the focus on Restore`);
+      expect(!arch.move.includes(gid), `${G} an archived group is not a Move target`);
+      await shot(page, 'groups-archived', 1440);
+      await S.page.goto(`${base}#/game`);
+      await S.page.reload();
+      await S.page.waitForSelector('.wr-closed, #wr-modes', { timeout: 30000 });
+      expect(await S.page.$('.wr-closed .wr-sign.is-closed') !== null, `${G} the student of an archived group sees the closed screen`);
+      await shot(S.page, 'join-archived-closed', 1440);
+      await S.page.goto(`${base}#/game/unirse/${code2}`);
+      await S.page.waitForSelector('.wr-join.is-err', { timeout: 30000 }).catch(() => {});
+      expect(flat(await S.page.textContent('#wr-join-h').catch(() => '')) === flat(await tr(S.page, 'This group is not taking new students')), `${G} the code of an archived group: "This group is not taking new students"`);
+      // Restore from the Archived list: back in the list, open again for the student.
+      await page.click(`[data-fid="game-group-restore-${gid}"]`);
+      await page.waitForSelector(`#wr-glist [data-fid="game-group-${gid}"]`, { timeout: 20000 }).catch(() => {});
+      expect(await page.$(`#wr-glist [data-fid="game-group-${gid}"]`) !== null && await page.$('.wr-ginv') !== null && await page.$('.wr-gate.is-open') !== null, `${G} Restore: back in the list, open, with its invitation`);
+      await S.page.goto(`${base}#/game`);
+      await S.page.reload();
+      await S.page.waitForSelector('.wr-closed, #wr-modes .wr-tile.is-comp', { timeout: 30000 });
+      expect(await S.page.$('.wr-closed') === null, `${G} after the restore the student sees the tiles again`);
+
+      // A second teacher: their group and its student never appear in this teacher's panel.
+      const T2 = await apiUser(`teacher2-${ts}@cunef.edu`);
+      await svc('PATCH', `profiles?user_id=eq.${T2.id}`, { role: 'teacher' });
+      const g2 = await compApi(T2.token, { op: 't-group-create', name: `Second ${ts}` });
+      const S2 = await apiUser(`s2nd-${ts}@cunef.edu`);
+      const c2 = g2.data.groups.find((g) => g.id === g2.data.id).invite_code;
+      const j2 = await compApi(S2.token, { op: 'join', code: c2 });
+      expect(j2.status === 200, `${G} a second teacher's group gets a student through its code`);
+      await page.click('[data-fid="game-teacher-refresh"]');
+      await page.waitForSelector('#wr-glist', { timeout: 30000 });
+      const seen = await page.evaluate(([gname2, e2]) => ({ g: [...document.querySelectorAll('.wr-gitem .wr-person-n')].some((x) => x.textContent === gname2), s: document.body.textContent.includes(e2) }), [`Second ${ts}`, S2.email]);
+      expect(!seen.g && !seen.s, `${G} the second teacher's group and its student are not shown to this teacher`);
+
+      // 390 px: the group panel with the invitation block, the Archived section; the student's join screens.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.click(`[data-fid="game-group-${gid}"]`);
+      await page.waitForSelector('.wr-ginv', { timeout: 20000 });
+      await page.evaluate(() => scrollTo(0, 0));
+      let m = await noHScroll(page);
+      expect(m.sw <= m.iw, `${G} 390px: the group panel with its invitation: no horizontal scroll (${m.sw} <= ${m.iw})`);
+      await shot(page, 'groups-invite', 390);
+      await page.click('[data-fid="game-group-archive"]');
+      await page.waitForSelector('[data-fid="game-group-restore"]', { timeout: 20000 }).catch(() => {});
+      m = await noHScroll(page);
+      expect(m.sw <= m.iw, `${G} 390px: an archived group and the Archived section: no horizontal scroll (${m.sw} <= ${m.iw})`);
+      await shot(page, 'groups-archived', 390);
+      await page.click('[data-fid="game-group-restore"]');
+      await page.waitForSelector('.wr-ginv', { timeout: 20000 }).catch(() => {});
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const P = await open(lang, { comp: local, width: 390, height: 844, scale: 2 });
+      await P.page.goto(`${base}#/game/unirse/${code2}`);
+      await P.page.waitForSelector('#wr-login-email', { timeout: 30000 });
+      m = await noHScroll(P.page);
+      expect(m.sw <= m.iw, `${G} 390px: the join screen with the sign-in: no horizontal scroll (${m.sw} <= ${m.iw})`);
+      await shot(P.page, 'join-invite', 390);
+      await P.page.click('[data-fid="game-join-other"]');
+      await P.page.waitForSelector('#wr-join-code', { timeout: 30000 });
+      expect(await P.page.evaluate(() => !localStorage.getItem('game-comp-join') && document.activeElement && document.activeElement.id === 'wr-join-code'), `${G} Use another code forgets the kept code and puts the focus in the code field`);
+      await P.page.fill('#wr-join-code', 'abc');
+      await P.page.click('[data-fid="game-join-go"]');
+      expect(flat(await P.page.textContent('#wr-join-msg')) === flat(await tr(P.page, 'The code has 8 letters and digits, such as ABCD-2345.')), `${G} a code too short is caught on the page`);
+      m = await noHScroll(P.page);
+      expect(m.sw <= m.iw, `${G} 390px: the code field: no horizontal scroll (${m.sw} <= ${m.iw})`);
+      await shot(P.page, 'join-type-code', 390);
+      await S.page.setViewportSize({ width: 390, height: 844 });
+      await S.page.goto(`${base}#/game/unirse/ZZZZZZZZ`);
+      await S.page.waitForSelector('.wr-join.is-err', { timeout: 30000 }).catch(() => {});
+      m = await noHScroll(S.page);
+      expect(m.sw <= m.iw, `${G} 390px: a refused code: no horizontal scroll (${m.sw} <= ${m.iw})`);
+      await shot(S.page, 'join-error', 390);
+      expect(S.problems.length === 0 && P.problems.length === 0, `${G} student pages: no page errors or missing translations ${[...S.problems, ...P.problems].join(' | ')}`);
+      await S.context.close();
+      await P.context.close();
+      // Leave the teacher's panel as it was: the groups made here are deleted.
+      await compApi(tok, { op: 't-group-delete', id: gid });
+      await compApi(tok, { op: 't-group-delete', id: og.id });
+      await compApi(T2.token, { op: 't-group-delete', id: g2.data.id });
+    };
+
     // No anon key: "not set up". A server that does not answer: "not responding (it may be paused)".
     {
       const { context, page, problems } = await open(lang, { comp: { url: STACK.API, anon: '' } });
@@ -1438,6 +1624,7 @@ for (const lang of LANGS) {
       const tb = await svc('GET', `badges?user_id=eq.${tid}&select=mode`);
       expect(Array.isArray(tb.data) && tb.data.length === 0, `${L} teacher: a test attempt gives no badge`);
       await shotAs(page, 'visual-teacher-cert');
+      await groupsChecks(page, problems);
       expect(problems.length === 0, `${L} teacher: no page errors or missing translations ${problems.join(' | ')}`);
       await context.close();
     }

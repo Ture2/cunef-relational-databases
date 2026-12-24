@@ -79,6 +79,7 @@ video/                Remotion project for the course videos (own package.json)
 | `#/nosql` | Non-relational overview |
 | `#/game`, `#/game/<mode>` | Arcade, study modes: `select`, `insert`, `update`, `delete`, `ddl`, `mixed` |
 | `#/game/comp/<mode>`, `#/game/entrar`, `#/game/historial` | Competitive attempt, sign-in, My attempts |
+| `#/game/unirse[/<code>]` | Join a group with a teacher's invitation link or code (docs/game-quiz.md §19) |
 | `#/game/profesor` | Teacher mode (teacher role only) |
 
 `?lang=es|en` forces the language. Old links are redirected in `js/main.js`.
