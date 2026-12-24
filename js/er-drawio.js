@@ -316,7 +316,7 @@ const ErDrawio = (() => {
     const cells = [];
     const rowOf = (c) => {
       const mark = c.pk && c.fk ? 'PK,FK' : c.pk ? 'PK' : c.fk ? 'FK' : '';
-      const nn = c.nn && !c.pk ? ' NOT NULL' : '';
+      const nn = `${c.unique ? ' UNIQUE' : ''}${c.nn && !c.pk ? ' NOT NULL' : ''}`;
       const ref = c.fk ? ` → ${c.fk.table}.${c.fk.col}` : '';
       return `${mark ? `${mark} ` : ''}${c.name}${nn}${ref}`;
     };
@@ -450,6 +450,7 @@ const ErDrawio = (() => {
       tr('Box: a table; its name on the first line, then one line per column.'),
       tr('PK: primary key (never NULL) · FK: foreign key · PK,FK: both.'),
       tr('NOT NULL: the column is mandatory.'),
+      ...(tables.some((x) => x.cols.some((c) => c.unique)) ? [tr('UNIQUE: no two rows share the value (1:1 relationship).')] : []),
       tr('→ Table.column: the primary key a foreign key refers to.'),
       tr('Arrow: from the table holding foreign keys to the table they refer to.'),
     ];

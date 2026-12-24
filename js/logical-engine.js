@@ -6,6 +6,8 @@
    variants(ex)          every accepted relational schema for an exercise
                          (one per combination of the free choices: side of each
                          1:1 foreign key and strategy of each hierarchy).
+   transform(ex, choice) the tables of any ER model (the diagram tool), with the free choices still
+                         open, what stops the rules from being applied and what the tables leave out.
    check(ex, tables)     compares a student's tables with the closest variant.
 
    A table: { name, why, kind, cols: [{ name, pk, fk: { table, col } | null, nn, why, optional }] }
@@ -129,7 +131,8 @@ const LogicalEngine = (() => {
         const ownerPk = pkCols(owner, seen);
         cols = [
           ...ownerPk.map((c) => ({ name: c.name, refEntity: owner, refCol: c.name })),
-          ...e.attrs.filter((a) => a.kind === 'partial').map((a) => ({ name: a.name })),
+          // A partial key called like a column of the owner's key takes the entity's name as well.
+          ...e.attrs.filter((a) => a.kind === 'partial').map((a) => ({ name: ownerPk.some((c) => norm(c.name) === norm(a.name)) ? `${a.name} ${id}` : a.name })),
         ];
       } else {
         cols = e.attrs.filter((a) => a.kind === 'key').flatMap((a) => (a.parts && a.parts.length ? a.parts : [a.name])).map((name) => ({ name }));
@@ -213,12 +216,25 @@ const LogicalEngine = (() => {
 
     const uniqueName = (t, base, rel) => (t.cols.some((c) => norm(c.name) === norm(base)) ? `${rel} ${base}` : base);
 
+    /* Attributes of a relationship go to the table that holds it; a derived one is not stored and a
+       multivalued one gets its own table. */
+    const addRelAttrs = (r, holder, why) => (r.attrs || []).forEach((a) => {
+      if (a.kind === 'derived') return;
+      if (a.kind !== 'multivalued') { holder.cols.push({ name: a.name, why: why(a) }); return; }
+      addTable({
+        name: `${r.id}${pascal(a.name)}`, kind: 'multivalued', element: `${r.id}.${a.name}`, aliases: [a.name, pascal(a.name)],
+        why: tr('`{attr}` is multivalued: it needs its own table with the key of `{entity}` plus the value.', { attr: a.name, entity: holder.name }),
+        pkWhy: tr('A multivalued attribute\'s table has PK = owner\'s key + the value.'),
+        cols: [...holder.cols.filter((c) => c.pk).map((c) => ({ name: c.name, pk: true, nn: true, fk: { table: holder.name, col: c.name } })), { name: a.name, pk: true }],
+      });
+    });
+
     // 3. Relationships (rules 4–7).
     ex.relationships.forEach((r) => {
       if (r.identifying) {
         const weak = weakEnd(r);
         const holder = tables[tableOf(weak.entity)];
-        if (holder) (r.attrs || []).forEach((a) => holder.cols.push({ name: a.name, why: tr('Attribute of relationship `{rel}`.', { rel: r.id }) }));
+        if (holder) addRelAttrs(r, holder, () => tr('Attribute of relationship `{rel}`.', { rel: r.id }));
         return;
       }
       const ratio = ratioOf(r);
@@ -245,9 +261,9 @@ const LogicalEngine = (() => {
           : nn ? tr('The min at `{one}`\'s end is 1: every `{holder}` must have one (NOT NULL).', { one: oneEnd.entity, holder: holderEnd.entity })
           : tr('The min at `{one}`\'s end is 0: a `{holder}` may have none (NULL allowed).', { one: oneEnd.entity, holder: holderEnd.entity });
         const baseName = (c) => (unary ? (pkCols(oneEnd.entity).length > 1 ? `${oneEnd.role || r.id} ${c.name}` : (oneEnd.role || `${r.id} ${c.name}`)) : c.name);
-        const cols = fkColsTo(oneEnd.entity, { nn, why: `${rule} ${nnWhy}` }).map((c, i) => ({ ...c, name: uniqueName(holder, baseName(pkCols(oneEnd.entity)[i]), r.id), rel: r.id, nnWhy, sideWhy: `${rule} ${nnWhy}` }));
+        const cols = fkColsTo(oneEnd.entity, { nn, why: `${rule} ${nnWhy}` }).map((c, i) => ({ ...c, name: uniqueName(holder, baseName(pkCols(oneEnd.entity)[i]), r.id), rel: r.id, nnWhy, sideWhy: `${rule} ${nnWhy}`, ...(ratio === '1:1' ? { unique: true } : {}) }));
         holder.cols.push(...cols);
-        (r.attrs || []).forEach((a) => holder.cols.push({ name: a.name, why: tr('`{attr}` belongs to `{rel}` ({ratio}), so it goes with the foreign key, in `{table}`.', { attr: a.name, rel: r.id, ratio, table: holder.name }) }));
+        addRelAttrs(r, holder, (a) => tr('`{attr}` belongs to `{rel}` ({ratio}), so it goes with the foreign key, in `{table}`.', { attr: a.name, rel: r.id, ratio, table: holder.name }));
         return;
       }
       // M:N, unary M:N and ternary: a table of their own.
@@ -273,8 +289,8 @@ const LogicalEngine = (() => {
           .map((c) => ({ ...c, name: uniqueName(t, c.name, end.role || r.id), rel: r.id, sideWhy: t.why }));
         t.cols.push(...fks);
       });
-      (r.attrs || []).forEach((a) => t.cols.push({ name: a.name, why: tr('`{attr}` is an attribute of `{rel}`, so it goes in its table.', { attr: a.name, rel: r.id }) }));
       addTable(t);
+      addRelAttrs(r, t, (a) => tr('`{attr}` is an attribute of `{rel}`, so it goes in its table.', { attr: a.name, rel: r.id }));
     });
 
     return order.map((n) => tables[n]);
@@ -293,6 +309,103 @@ const LogicalEngine = (() => {
       preferred: Object.keys(pref).every((k) => pref[k] === choice[k]),
       tables: derive(ex, choice),
     })).sort((a, b) => b.preferred - a.preferred);
+  }
+
+  /* ---- Any model: the diagram tool ------------------------------------------- */
+
+  /* What keeps the rules from being applied to a model drawn freely, one sentence each. */
+  function blockers(ex) {
+    const out = [];
+    const ents = Object.fromEntries(ex.entities.map((e) => [e.id, e]));
+    const hiers = ex.hierarchies || [];
+    const supersOf = (id) => hiers.filter((h) => h.subs.includes(id)).map((h) => h.super);
+    const owned = {};                       // weak entity -> its identifying relationships
+    ex.relationships.filter((r) => r.identifying).forEach((r) => {
+      const weak = r.ends.length === 2 && r.ends[0].entity !== r.ends[1].entity
+        && (r.ends.find((e) => ents[e.entity].weak && parseCard(e.card).many) || r.ends.find((e) => ents[e.entity].weak));
+      const owner = weak && r.ends.find((e) => e !== weak);
+      if (!weak || parseCard(owner.card).many || parseCard(owner.card).min !== 1) {
+        out.push(tr('`{rel}` is identifying: it must join one weak entity to its owner, with (1,1) at the owner.', { rel: r.id }));
+        if (!weak) return;
+      }
+      (owned[weak.entity] = owned[weak.entity] || []).push({ weak });
+    });
+    ex.entities.forEach((e) => {
+      const has = (kind) => e.attrs.some((a) => a.kind === kind);
+      const sup = supersOf(e.id);
+      if (sup.length > 1) out.push(tr('`{entity}` is a subtype in several hierarchies: leave it in only one.', { entity: e.id }));
+      else if (sup.length) {
+        if (e.weak || has('key') || has('partial')) out.push(tr('`{entity}` is a subtype and takes the key of `{super}`: it cannot be weak or have a key of its own.', { entity: e.id, super: sup[0] }));
+      } else if (e.weak) {
+        const list = owned[e.id] || [];
+        if (!list.length) out.push(tr('`{entity}` is weak: join it to its owner with an identifying relationship.', { entity: e.id }));
+        else if (list.length > 1) out.push(tr('`{entity}` has several identifying relationships: leave only one as identifying.', { entity: e.id }));
+        if (has('key')) out.push(tr('`{entity}` is weak: change its key to a partial key.', { entity: e.id }));
+        else if (!has('partial') && list.length === 1 && parseCard(list[0].weak.card).many) out.push(tr('`{entity}` is weak and has no partial key: mark the attribute that tells its rows apart within the owner.', { entity: e.id }));
+      } else if (has('partial')) out.push(tr('`{entity}` has a partial key but is not weak: mark the entity as weak, or the attribute as key.', { entity: e.id }));
+      else if (!has('key')) out.push(tr('`{entity}` has no key: mark the attribute that identifies it.', { entity: e.id }));
+    });
+    return out;
+  }
+
+  /* Column names of a table must differ: a repeated one takes the name of the table it refers to, or a number.
+     No foreign key refers to a renamed column (the keys of entities are already unique). */
+  function uniqueColumns(tb) {
+    const seen = new Set();
+    tb.cols.filter((c) => !c.optional).sort((a, b) => !!b.pk - !!a.pk).forEach((c) => {
+      const base = c.name;
+      if (seen.has(norm(c.name)) && c.fk) c.name = `${base} ${c.fk.table}`;
+      for (let k = 2; seen.has(norm(c.name)); k++) c.name = `${base} ${k}`;
+      seen.add(norm(c.name));
+    });
+  }
+
+  /* model: as an exercise's (entities, relationships, hierarchies), with any (min,max).
+     choice: { 'kind:id': option } for the free choices; the course's default for the rest.
+     Returns { problems, notes, space: [{ key, kind, id, options, value, preferred }], tables }. */
+  function transform(model, choice = {}) {
+    const notes = [];
+    const taken = new Set(model.entities.map((e) => norm(e.id)));
+    const ex = {
+      entities: model.entities,
+      hierarchies: (model.hierarchies || []).map((h, i) => ({ ...h, id: h.id || `h${i + 1}` })),
+      relationships: model.relationships.map((r) => ({
+        // A relationship called like an entity would give two tables with one name.
+        ...r, id: taken.has(norm(r.id)) ? `${r.id} ${[...new Set(r.ends.map((e) => e.entity))].join(' ')}` : r.id,
+        // The rules only tell 0 from "at least 1", and 1 from "many".
+        ends: r.ends.map((e) => {
+          const m = String(e.card).match(/(\d+)\s*,\s*(\w+)/);
+          if (m && +m[1] > 1) notes.push(tr('The min {n} at `{entity}` in `{rel}` cannot be written as a key or NOT NULL: it needs a trigger or a check in the application.', { n: m[1], entity: e.entity, rel: r.id }));
+          return m ? { ...e, card: `(${+m[1] ? 1 : 0},${m[2] === '1' ? '1' : 'N'})` } : e;
+        }),
+      })),
+    };
+    const problems = blockers(ex);
+    if (problems.length) return { problems, notes, space: [], tables: [] };
+
+    // With hierarchies inside hierarchies, or two on one supertype, only supertype + subtypes loses nothing.
+    const supers = ex.hierarchies.map((h) => h.super);
+    const nested = (h) => supers.filter((s) => s === h.super).length > 1 || h.subs.some((s) => supers.includes(s)) || ex.hierarchies.some((x) => x.subs.includes(h.super));
+    const hierOf = (c) => ex.hierarchies.find((h) => h.id === c.id);
+    const manyEnds = (c) => ex.relationships.find((r) => r.id === c.id).ends.filter((e) => parseCard(e.card).many).length;
+    const full = {};
+    const space = choiceSpace(ex).map((c) => {
+      const options = c.kind === 'hierarchy' && nested(hierOf(c)) ? ['super+subs'] : c.kind === 'ternaryKey' && manyEnds(c) < 2 ? ['all'] : c.options;
+      const key = `${c.kind}:${c.id}`;
+      const preferred = preferredChoice(ex, c);
+      full[key] = options.includes(choice[key]) ? choice[key] : preferred;
+      return { ...c, key, options, value: full[key], preferred, ...(c.kind === 'hierarchy' ? { super: hierOf(c).super } : {}) };
+    }).filter((c) => c.options.length > 1);
+    let tables;
+    try { tables = derive(ex, full); } catch (e) {
+      return { problems: [tr('Some entities take their key from each other in a circle: check the hierarchies and the identifying relationships.')], notes, space: [], tables: [] };
+    }
+    tables.forEach(uniqueColumns);
+    const derived = [...ex.entities, ...ex.relationships].flatMap((o) => (o.attrs || []).filter((a) => a.kind === 'derived').map((a) => `\`${o.id}.${a.name}\``));
+    if (derived.length) notes.unshift(tr('Derived attributes are calculated, not stored: {list}.', { list: derived.join(', ') }));
+    const unique = tables.flatMap((tb) => tb.cols.filter((c) => c.unique).map((c) => `\`${tb.name}.${c.name}\``));
+    if (unique.length) notes.push(tr('The foreign key of a 1:1 relationship must also be UNIQUE, or it would be 1:N: {list}.', { list: unique.join(', ') }));
+    return { problems, notes, space, tables };
   }
 
   /* ---- Checking a student's tables ----------------------------------------- */
@@ -502,7 +615,7 @@ const LogicalEngine = (() => {
     return { ok, checks, notes, variant: best.v, nBad: best.nBad };
   }
 
-  return { variants, check, ratioOf, parseCard, norm };
+  return { variants, transform, check, ratioOf, parseCard, norm };
 })();
 
 if (typeof module !== 'undefined') module.exports = LogicalEngine;

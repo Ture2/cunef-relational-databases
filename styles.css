@@ -44,7 +44,6 @@
 
   /* ER diagrams in brand tints: entity light blue, relationship orange, attribute turquoise. */
   --er-ent: var(--brand-blue-light);
-  --er-ent-head: #B9CDEA;
   --er-rel: #FFE3D1;
   --er-att: #D5EEF0;
 
@@ -90,7 +89,6 @@
     --on-status: #10133F;
     --shadow: 0 8px 24px rgba(0, 0, 0, .45);
     --er-ent: #26306F;
-    --er-ent-head: #33408A;
     --er-rel: #4D2C1C;
     --er-att: #12424A;
     --h1: #4FC3CF; --h1s: #12393F;
@@ -127,7 +125,6 @@
   --on-status: #10133F;
   --shadow: 0 8px 24px rgba(0, 0, 0, .45);
   --er-ent: #26306F;
-  --er-ent-head: #33408A;
   --er-rel: #4D2C1C;
   --er-att: #12424A;
   --h1: #4FC3CF; --h1s: #12393F;
@@ -1020,7 +1017,6 @@ details.try > .sql-runner { margin: 0; border: 0; }
 .er-wrap { padding: 8px; background: var(--surface); border: 1px solid var(--rule); }
 .er-wrap .er-svg { min-width: 560px; margin: 0 auto; }
 .er-ent { fill: var(--er-ent); stroke: var(--ink); stroke-width: 1.4; }
-.er-ent-head { fill: var(--er-ent-head); stroke: var(--ink); stroke-width: 1.4; }
 .er-rel { fill: var(--er-rel); stroke: var(--ink); stroke-width: 1.4; }
 .er-att { fill: var(--er-att); stroke: var(--ink); stroke-width: 1.2; }
 .er-isa { fill: var(--surface); stroke: var(--ink); stroke-width: 1.4; }
@@ -1028,10 +1024,9 @@ details.try > .sql-runner { margin: 0; border: 0; }
 .er-edge { stroke: var(--ink); stroke-width: 1.3; }
 .er-name { font-size: 13px; font-weight: 700; fill: var(--ink); }
 .er-label { font-size: 12.5px; fill: var(--ink); }
-.er-attr { font: 12px var(--mono); fill: var(--ink); }
-.er-attr.derived { fill: var(--muted); font-style: italic; }
 .er-card { font-size: 11.5px; font-weight: 700; fill: var(--h5); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
-.er-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; color: var(--muted); font: .8rem var(--mono); }
+.er-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 8px 0 0; color: var(--muted); font: .8rem var(--sans); }
+.er-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .dash-u { text-decoration: underline dashed; text-underline-offset: 3px; }
 
 .model-text { max-width: 78ch; margin-top: 14px; background: var(--surface); border: 1px solid var(--rule); }
@@ -1253,7 +1248,7 @@ body.erp-resizing { cursor: col-resize; user-select: none; -webkit-user-select: 
 .erp-canvas.is-panning { cursor: grabbing; }
 .erp-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .erp-stage .er-svg { position: absolute; max-width: none; overflow: visible; }
-.erp-canvas [data-sel] { cursor: move; }
+.erp-canvas :is([data-sel], [data-attr]) { cursor: move; }
 .erp-canvas [data-sel]:focus { outline: none; }
 .erp-canvas [data-sel]:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .erp-canvas [aria-expanded="true"] :is(.er-ent, .er-rel, .er-isa) { stroke: var(--accent); stroke-width: 3; }
@@ -1368,6 +1363,17 @@ body.erp-resizing { cursor: col-resize; user-select: none; -webkit-user-select: 
 .erp-import { cursor: pointer; }
 .erp-import:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .erp-drawio .meta { max-width: 72ch; }
+/* Files of the blank diagram: transform and import first, then the download with its formats joined. */
+.erp-files { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 0 0 10px; }
+.erp-files-main { display: flex; flex-wrap: wrap; gap: 8px; }
+.erp-dl { display: flex; align-items: center; }
+.erp-dl > span { margin-right: 12px; }
+.erp-dl .btn + .btn { margin-left: -1px; }
+.erp-dl .btn:is(:hover, :focus-visible) { position: relative; z-index: 1; }
+.erp-choices { display: flex; flex-wrap: wrap; gap: 10px 20px; margin: 12px 0; }
+.erp-choices label { display: grid; gap: 4px; max-width: 100%; font-size: .88rem; font-weight: 600; }
+.erp-choices select { max-width: 100%; min-height: 40px; }
+.erp-logical pre { overflow-x: auto; }
 #erp-import-note .insight { margin-top: 10px; }
 .erp-import-bad { color: var(--bad); font-weight: 600; }
 

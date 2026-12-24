@@ -41,7 +41,7 @@ DATA.es.LOGICAL_RULES = [
     summary: 'Un atributo **compuesto** se descompone en una columna por cada parte. Un atributo **derivado** se omite, porque puede calcularse.',
     body: [
       'Una columna relacional guarda un único valor atómico, así que un atributo compuesto como una dirección no puede almacenarse en una sola columna. Sus partes (calle, ciudad, código postal) se convierten en columnas separadas de la misma tabla.',
-      'Un atributo derivado (marcado con una barra, como /edad) se calcula a partir de otros datos, por ejemplo la edad a partir de la fecha de nacimiento. Almacenarlo duplicaría información que puede quedar desactualizada, así que no recibe columna. Una consulta o una vista lo calcula cuando hace falta.',
+      'Un atributo derivado (dibujado con una elipse discontinua; en texto se marca con una barra, como /edad) se calcula a partir de otros datos, por ejemplo la edad a partir de la fecha de nacimiento. Almacenarlo duplicaría información que puede quedar desactualizada, así que no recibe columna. Una consulta o una vista lo calcula cuando hace falta.',
     ],
     points: [
       '**Compuesto** → sus partes se convierten en columnas; el nombre del compuesto desaparece.',

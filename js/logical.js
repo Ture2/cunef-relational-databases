@@ -189,7 +189,8 @@ const LogicalSection = (() => {
       out.push(t);
     };
     clean.forEach((t) => visit(t));
-    const body = out.map((t) => {
+    const later = [];                      // two tables that refer to each other: one of the keys is added afterwards
+    const body = out.map((t, i) => {
       const lines = t.cols.map((c) => `  ${ident(c.name)} VARCHAR2(100)${c.pk || c.nn ? ' NOT NULL' : ''}`);
       const pk = t.cols.filter((c) => c.pk).map((c) => ident(c.name));
       if (pk.length) lines.push(`  PRIMARY KEY (${pk.join(', ')})`);
@@ -200,11 +201,16 @@ const LogicalSection = (() => {
         // Columns that reference the same table through a composite key form one constraint.
         const g = (groups[key] = groups[key] || []);
         const slot = g.find((x) => !x.refs.includes(c.fk.slice(dot + 1)));
-        if (slot) { slot.cols.push(ident(c.name)); slot.refs.push(c.fk.slice(dot + 1)); } else g.push({ cols: [ident(c.name)], refs: [c.fk.slice(dot + 1)] });
+        if (slot) { slot.cols.push(ident(c.name)); slot.refs.push(c.fk.slice(dot + 1)); } else g.push({ cols: [ident(c.name)], refs: [c.fk.slice(dot + 1)], unique: !!c.unique });
       });
-      Object.entries(groups).forEach(([ref, list]) => list.forEach((g) => lines.push(`  FOREIGN KEY (${g.cols.join(', ')}) REFERENCES ${ident(ref)} (${g.refs.map(ident).join(', ')})`)));
+      Object.entries(groups).forEach(([ref, list]) => list.forEach((g) => {
+        const fk = `FOREIGN KEY (${g.cols.join(', ')}) REFERENCES ${ident(ref)} (${g.refs.map(ident).join(', ')})`;
+        if (out.findIndex((x) => x.name === ref) > i) later.push(`ALTER TABLE ${ident(t.name)} ADD ${fk};`);
+        else lines.push(`  ${fk}`);
+        if (g.unique) lines.push(`  UNIQUE (${g.cols.join(', ')})`);   // a 1:1 relationship (the diagram tool marks them)
+      }));
       return `CREATE TABLE ${ident(t.name)} (\n${lines.join(',\n')}\n);`;
-    }).join('\n\n');
+    }).concat(later.length ? [later.join('\n')] : []).join('\n\n');
     const drops = OracleDialect.cleanup(body);
     const quoted = [...new Set(body.match(/"[A-Z_]+"/g) || [])].filter((q) => OracleDialect.isReserved(q.slice(1, -1)));
     const note = quoted.length ? `-- ${t('Quoted names are Oracle reserved words: rename them (for example DATE to SALE_DATE) to avoid quoting them in every query.')} ${quoted.join(', ')}\n` : '';
@@ -253,7 +259,7 @@ const LogicalSection = (() => {
 
         <section class="block" aria-labelledby="er-h">
           <h3 id="er-h">${esc(t('ER model'))}</h3>
-          <div class="scroll er-wrap">${ErDiagram.modelSvg(ex)}</div>
+          <div class="scroll er-wrap">${ErDiagram.readable(ErDiagram.modelSvg(ex))}</div>
           ${ErDiagram.LEGEND}
           ${ErDiagram.modelTextHtml(ex)}
         </section>
