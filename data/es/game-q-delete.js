@@ -184,5 +184,97 @@
       templateNote: 'Retira los juegos `\'Sports\'` y sus ventas.',
       explain: 'Cuatro juegos no tienen stock y tres de ellos tienen ventas. Borra primero esas 4 ventas; después pueden irse los cuatro juegos.',
     },
+
+    /* La tercera pregunta de cada peldaño (docs/game-quiz.md §18). */
+    del01c: {
+      prompt: 'La venta 29 era una prueba. Bórrala.',
+      clause: '**DELETE FROM** `sales` **WHERE** la clave vale 29.',
+      templateNote: 'Borra un juego que nunca se vendió.',
+      explain: 'Un **WHERE** sobre la clave primaria borra exactamente una fila. Sin **WHERE**, desaparecen todas las ventas.',
+    },
+    del02c: {
+      prompt: 'La cliente `\'Elena Paredes\'` cierra su cuenta; nunca compró nada. Bórrala buscándola por nombre.',
+      clause: '**WHERE** `name` = el nombre completo, escrito exacto.',
+      templateNote: 'Borra por su título un juego que nunca se vendió.',
+      explain: 'Los textos se comparan exactos, mayúsculas incluidas: `\'Elena paredes\'` no borra a nadie. Borrar a todos los clientes españoles falla con ORA-02292: tres tienen ventas.',
+    },
+    del03c: {
+      prompt: 'Borra las ventas con `total_paid` mayor que 59.99: pasan a una auditoría aparte.',
+      clause: '**WHERE** `total_paid` `>` 59.99.',
+      templateNote: 'Borra las ventas de menos de 6.',
+      explain: 'Tres ventas pasan de 59.99: la 1, la 29 y la 41. Con `>=` se irían también la 2 y la 37, que costaron justo 59.99.',
+    },
+    del04c: {
+      prompt: 'Borra las ventas del juego 10 al cliente 17, y solo esas.',
+      clause: 'Dos condiciones unidas con **AND**.',
+      templateNote: 'Borra las ventas de un juego a otro cliente.',
+      explain: '**AND** exige las dos: cliente 17 y juego 10, las ventas 26 y 52. Con **OR** se van también todas las ventas del juego 10.',
+    },
+    del05c: {
+      prompt: 'Borra todas las ventas del cliente 7 menos las del juego 10.',
+      clause: '**AND** con `game_id <> 10`.',
+      templateNote: 'Borra las ventas de otro cliente menos las de un juego.',
+      explain: '`<>` significa distinto: se van las ventas 11, 24 y 46 y se quedan las dos del juego 10. Con **OR** se borrarían casi todas las ventas de la tienda.',
+    },
+    del06c: {
+      prompt: 'Borra todas las ventas desde el `2025-10-01`, ese día incluido.',
+      clause: '**WHERE** `sale_date` `>=` un literal **DATE**.',
+      templateNote: 'Borra las ventas hasta el 20 de febrero de 2024, ese día incluido.',
+      explain: '`>=` incluye el propio día: 7 ventas, de la 47 a la 53. Empezar con `>` el 4 de octubre dejaría la venta 47.',
+    },
+    del07c: {
+      prompt: 'Borra los juegos que están agotados y no tienen valoración.',
+      clause: '`rating` **IS NULL** **AND** `stock` = 0.',
+      templateNote: 'Borra los juegos sin valorar con 5 copias.',
+      explain: 'Solo cumple Embers of Valdren. `rating = NULL` nunca es cierto, así que no borra nada; sin la condición del `stock` llega a juegos con ventas: ORA-02292.',
+    },
+    del08c: {
+      prompt: 'Borra las ventas de más de una copia, menos las de los juegos de puzles 10, 11, 12 y 13.',
+      clause: '`game_id` **NOT IN** la lista, **AND** `quantity > 1`.',
+      templateNote: 'Borra las ventas de varias copias de todos menos tres clientes.',
+      explain: '**NOT IN** deja fuera los cuatro puzles: se van las ventas 20, 29, 36, 41 y 53. Con **OR** se van también todas las ventas fuera de la lista.',
+    },
+    del09c: {
+      prompt: 'Borra las ventas de julio y agosto de 2025.',
+      clause: 'Dos **EXTRACT**: el año igual a 2025 y el mes **IN** (7, 8).',
+      templateNote: 'Borra las ventas de enero y febrero de 2024.',
+      explain: 'Sin el año, también se va el verano de 2024. Acabar un rango en `DATE \'2025-08-01\'` dejaría casi todo agosto.',
+    },
+    del10c: {
+      prompt: 'Borra las ventas del juego 10 o del juego 4 cuyo `total_paid` sea menor que 10.',
+      clause: 'Pon el **OR** entre paréntesis y después **AND** con el importe.',
+      templateNote: 'Borra las ventas de una copia del cliente 2 o del 7.',
+      explain: '**AND** se evalúa antes que **OR**: sin paréntesis se van todas las ventas del juego 10, cuesten lo que cuesten. Con ellos se van 6 ventas.',
+    },
+    del11c: {
+      prompt: 'Borra todas las ventas de los clientes con nivel VIP 3 (los clientes se quedan).',
+      clause: '**DELETE FROM** `sales` **WHERE** `customer_id` **IN** una subconsulta sobre `customers`.',
+      templateNote: 'Borra las ventas de los clientes de nivel 0.',
+      explain: 'El nivel está en `customers` y las filas que hay que borrar en `sales`: la subconsulta las une. Borrar los clientes falla con ORA-02292.',
+    },
+    del12c: {
+      prompt: 'Borra las ventas de todos los juegos que ahora están agotados (`stock` 0).',
+      clause: 'Un **EXISTS** correlacionado: un juego con el `game_id` de la venta y `stock` 0.',
+      templateNote: 'Borra con **EXISTS** las ventas de los juegos de puzles.',
+      explain: 'Sin `g.game_id = s.game_id` la subconsulta solo pregunta si hay algún juego agotado, y lo hay: se van todas las ventas. Aquí se van 4.',
+    },
+    del13c: {
+      prompt: 'Borra las ventas de 2025 cuyo `total_paid` supere el `total_paid` medio de las ventas de 2025.',
+      clause: 'El año en los dos sitios, y una subconsulta con **AVG** en el **WHERE** de fuera.',
+      templateNote: 'Borra las ventas de 2024 por debajo de la media de ese año.',
+      explain: 'La media de 2025 es 34.92, así que se van 13 ventas. Sin el año fuera, también se van las ventas grandes de 2024.',
+    },
+    del14c: {
+      prompt: 'Retira de la tienda el juego con la `rating` más alta, con todas sus ventas. Búscalo con **MAX**, no por su id.',
+      clause: 'Dos **DELETE FROM**: primero sus ventas y después el juego, los dos encontrados con `MAX(rating)`.',
+      templateNote: 'Retira el juego peor valorado y sus ventas.',
+      explain: 'Chronicles of Ashveil (9.1) tiene dos ventas: se borran primero. Borrar antes el juego falla con ORA-02292.',
+    },
+    del15c: {
+      prompt: 'La tienda cierra las cuentas de `\'Germany\'` que han gastado menos de 100 en total, también las que nunca compraron. Borra esos clientes y sus ventas.',
+      clause: 'Primero las ventas, después los clientes; una **SUM** correlacionada con **NVL** para los que no tienen ventas.',
+      templateNote: 'La misma limpieza para los clientes mexicanos por debajo de 90.',
+      explain: 'Se van Sofia Brandt (77.96) y Kai Neumann (sin ventas); se queda Greta Vogel (107.98). Sin **NVL** la suma de ninguna fila es **NULL**, y no se borra a nadie.',
+    },
   });
 })();

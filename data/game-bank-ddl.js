@@ -1,6 +1,7 @@
 'use strict';
 /* Query for a Million, Structure (DDL) mode: questions appended to GAME_BANK.questions. Contract: docs/game-quiz.md
-   §13. Pattern: see data/game-bank-insert.js (the same in the four mode files). Ids 'ddl01a' … 'ddl15b'.
+   §13. Pattern: see data/game-bank-insert.js (the same in the four mode files). Ids 'ddl01a' … 'ddl15c' (3 per
+   rung, each with its difficulty, §18).
    Every DDL question gives its own checks (probes), run one by one after the answer, each rolled back:
    - dictionary: SELECT column_name, nullable FROM user_tab_columns WHERE table_name = 'X' ORDER BY column_id
      (also user_tables, user_views, user_indexes, user_ind_columns; names in upper case);
@@ -24,7 +25,7 @@
   const IDX_COLS = "SELECT table_name, column_name, column_position FROM user_ind_columns WHERE index_name NOT LIKE 'SYS%' ORDER BY table_name, column_position, column_name";
   const QUESTIONS = [
     /* ───── 1–5: tables, columns, primary keys ───── */
-    { id: 'ddl01a', mode: 'ddl', level: 1, clause: ['CREATE TABLE', 'PRIMARY KEY'],
+    { id: 'ddl01a', mode: 'ddl', level: 1, difficulty: 'easy', clause: ['CREATE TABLE', 'PRIMARY KEY'],
       solution: 'CREATE TABLE genres (\n  genre_id  NUMBER(2)    PRIMARY KEY,\n  name      VARCHAR2(20) NOT NULL\n)',
       checks: [
         cols('GENRES'),
@@ -37,7 +38,7 @@
         'CREATE TABLE genres (genre_id NUMBER(2) PRIMARY KEY, name VARCHAR2(20))',
         'CREATE TABLE genres (genre_id NUMBER(2) PRIMARY KEY, genre VARCHAR2(20) NOT NULL)',
       ] },
-    { id: 'ddl01b', mode: 'ddl', level: 1, clause: ['ALTER TABLE', 'ADD'],
+    { id: 'ddl01b', mode: 'ddl', level: 1, difficulty: 'easy', clause: ['ALTER TABLE', 'ADD'],
       solution: 'ALTER TABLE games ADD release_year NUMBER(4)',
       checks: [cols('GAMES')],
       template: 'ALTER TABLE customers ADD city VARCHAR2(30)',
@@ -46,7 +47,7 @@
         'ALTER TABLE customers ADD release_year NUMBER(4)',
         'ALTER TABLE games ADD year NUMBER(4)',
       ] },
-    { id: 'ddl02a', mode: 'ddl', level: 2, clause: ['CREATE TABLE', 'PRIMARY KEY', 'NOT NULL'],
+    { id: 'ddl02a', mode: 'ddl', level: 2, difficulty: 'easy', clause: ['CREATE TABLE', 'PRIMARY KEY', 'NOT NULL'],
       solution: 'CREATE TABLE suppliers (\n  supplier_id  NUMBER(4)    PRIMARY KEY,\n  name         VARCHAR2(40) NOT NULL,\n  country      VARCHAR2(30)\n)',
       checks: [
         cols('SUPPLIERS'),
@@ -59,12 +60,12 @@
         'CREATE TABLE suppliers (supplier_id NUMBER(4) PRIMARY KEY, country VARCHAR2(30), name VARCHAR2(40) NOT NULL)',
         'CREATE TABLE suppliers (supplier_id NUMBER(4), name VARCHAR2(40) NOT NULL, country VARCHAR2(30))',
       ] },
-    { id: 'ddl02b', mode: 'ddl', level: 2, clause: ['ALTER TABLE', 'DROP COLUMN'],
+    { id: 'ddl02b', mode: 'ddl', level: 2, difficulty: 'easy', clause: ['ALTER TABLE', 'DROP COLUMN'],
       solution: 'ALTER TABLE games DROP COLUMN rating',
       checks: [cols('GAMES')],
       template: 'ALTER TABLE customers DROP COLUMN vip_level',
       traps: ['ALTER TABLE games DROP COLUMN stock', 'ALTER TABLE games DROP (rating, stock)'] },
-    { id: 'ddl03a', mode: 'ddl', level: 3, clause: ['CREATE TABLE', 'NOT NULL'],
+    { id: 'ddl03a', mode: 'ddl', level: 3, difficulty: 'easy', clause: ['CREATE TABLE', 'NOT NULL'],
       solution: 'CREATE TABLE events (\n  event_id    NUMBER(5)    PRIMARY KEY,\n  title       VARCHAR2(60) NOT NULL,\n  event_date  DATE         NOT NULL,\n  city        VARCHAR2(30)\n)',
       checks: [
         cols('EVENTS'),
@@ -77,7 +78,7 @@
         'CREATE TABLE events (event_id NUMBER(5) PRIMARY KEY, title VARCHAR2(60) NOT NULL, city VARCHAR2(30), event_date DATE NOT NULL)',
         'CREATE TABLE events (event_id NUMBER(5), title VARCHAR2(60) NOT NULL, event_date DATE NOT NULL, city VARCHAR2(30))',
       ] },
-    { id: 'ddl03b', mode: 'ddl', level: 3, clause: ['ALTER TABLE', 'ADD'],
+    { id: 'ddl03b', mode: 'ddl', level: 3, difficulty: 'easy', clause: ['ALTER TABLE', 'ADD'],
       solution: 'ALTER TABLE customers ADD (email VARCHAR2(60), phone VARCHAR2(20))',
       checks: [cols('CUSTOMERS')],
       template: 'ALTER TABLE games ADD (developer VARCHAR2(40), publisher VARCHAR2(40))',
@@ -86,7 +87,7 @@
         'ALTER TABLE customers ADD (phone VARCHAR2(20), email VARCHAR2(60))',
         'ALTER TABLE customers ADD (email VARCHAR2(60) NOT NULL, phone VARCHAR2(20))',
       ] },
-    { id: 'ddl04a', mode: 'ddl', level: 4, clause: ['CREATE TABLE', 'NOT NULL'],
+    { id: 'ddl04a', mode: 'ddl', level: 4, difficulty: 'easy', clause: ['CREATE TABLE', 'NOT NULL'],
       solution: 'CREATE TABLE price_history (\n  game_id     NUMBER(4)   NOT NULL,\n  old_price   NUMBER(6,2) NOT NULL,\n  new_price   NUMBER(6,2) NOT NULL,\n  changed_on  DATE        NOT NULL\n)',
       checks: [
         cols('PRICE_HISTORY'),
@@ -98,12 +99,12 @@
         'CREATE TABLE price_history (game_id NUMBER(4) NOT NULL, old_price NUMBER(6,2) NOT NULL, new_price NUMBER(6,2) NOT NULL, changed_on DATE)',
         'CREATE TABLE price_history (game_id NUMBER(4) NOT NULL, new_price NUMBER(6,2) NOT NULL, changed_on DATE NOT NULL)',
       ] },
-    { id: 'ddl04b', mode: 'ddl', level: 4, clause: ['ALTER TABLE', 'DROP'],
+    { id: 'ddl04b', mode: 'ddl', level: 4, difficulty: 'easy', clause: ['ALTER TABLE', 'DROP'],
       solution: 'ALTER TABLE customers DROP (signup_date, vip_level)',
       checks: [cols('CUSTOMERS')],
       template: 'ALTER TABLE games DROP (genre, stock)',
       traps: ['ALTER TABLE customers DROP COLUMN vip_level', 'ALTER TABLE customers DROP (country, vip_level)'] },
-    { id: 'ddl05a', mode: 'ddl', level: 5, clause: ['CREATE TABLE', 'PRIMARY KEY'],
+    { id: 'ddl05a', mode: 'ddl', level: 5, difficulty: 'easy', clause: ['CREATE TABLE', 'PRIMARY KEY'],
       solution: 'CREATE TABLE countries (\n  country_code  CHAR(2)      PRIMARY KEY,\n  name          VARCHAR2(30) NOT NULL,\n  region        VARCHAR2(20)\n)',
       checks: [
         cols('COUNTRIES'),
@@ -116,14 +117,14 @@
         'CREATE TABLE countries (country_code CHAR(2) PRIMARY KEY, name VARCHAR2(30) NOT NULL, region VARCHAR2(20) NOT NULL)',
         'CREATE TABLE countries (country_code CHAR(2) PRIMARY KEY, name VARCHAR2(30), region VARCHAR2(20))',
       ] },
-    { id: 'ddl05b', mode: 'ddl', level: 5, clause: ['ADD', 'DROP COLUMN'],
+    { id: 'ddl05b', mode: 'ddl', level: 5, difficulty: 'easy', clause: ['ADD', 'DROP COLUMN'],
       solution: 'ALTER TABLE games ADD score NUMBER(3,1);\nALTER TABLE games DROP COLUMN rating',
       checks: [cols('GAMES'), 'SELECT COUNT(score) FROM games'],
       template: 'ALTER TABLE customers ADD tier NUMBER(1);\nALTER TABLE customers DROP COLUMN vip_level',
       traps: ['ALTER TABLE games ADD score NUMBER(3,1)', 'ALTER TABLE games DROP COLUMN rating', 'ALTER TABLE games ADD rating_score NUMBER(3,1);\nALTER TABLE games DROP COLUMN rating'] },
 
     /* ───── 6–10: UNIQUE, CHECK, DEFAULT, REFERENCES ───── */
-    { id: 'ddl06a', mode: 'ddl', level: 6, clause: ['UNIQUE'],
+    { id: 'ddl06a', mode: 'ddl', level: 6, difficulty: 'medium', clause: ['UNIQUE'],
       solution: 'CREATE TABLE platforms (\n  platform_id  NUMBER(3)    PRIMARY KEY,\n  name         VARCHAR2(30) NOT NULL UNIQUE,\n  maker        VARCHAR2(30)\n)',
       checks: [
         cols('PLATFORMS'),
@@ -137,7 +138,7 @@
         'CREATE TABLE platforms (platform_id NUMBER(3) PRIMARY KEY, name VARCHAR2(30) NOT NULL, maker VARCHAR2(30) UNIQUE)',
         'CREATE TABLE platforms (platform_id NUMBER(3) PRIMARY KEY, name VARCHAR2(30) UNIQUE, maker VARCHAR2(30))',
       ] },
-    { id: 'ddl06b', mode: 'ddl', level: 6, clause: ['CHECK', 'BETWEEN'],
+    { id: 'ddl06b', mode: 'ddl', level: 6, difficulty: 'medium', clause: ['CHECK', 'BETWEEN'],
       solution: 'CREATE TABLE promotions (\n  promo_id  NUMBER(4)    PRIMARY KEY,\n  name      VARCHAR2(40) NOT NULL,\n  discount  NUMBER(2)    NOT NULL CHECK (discount BETWEEN 5 AND 50)\n)',
       checks: [
         cols('PROMOTIONS'),
@@ -151,7 +152,7 @@
         'CREATE TABLE promotions (promo_id NUMBER(4) PRIMARY KEY, name VARCHAR2(40) NOT NULL, discount NUMBER(2) NOT NULL)',
         'CREATE TABLE promotions (promo_id NUMBER(4) PRIMARY KEY, name VARCHAR2(40) NOT NULL, discount NUMBER(2) CHECK (discount BETWEEN 5 AND 50))',
       ] },
-    { id: 'ddl07a', mode: 'ddl', level: 7, clause: ['DEFAULT', 'NOT NULL'],
+    { id: 'ddl07a', mode: 'ddl', level: 7, difficulty: 'medium', clause: ['DEFAULT', 'NOT NULL'],
       solution: 'ALTER TABLE games ADD pegi NUMBER(2) DEFAULT 12 NOT NULL',
       checks: [
         cols('GAMES'),
@@ -164,7 +165,7 @@
         'ALTER TABLE games ADD pegi NUMBER(2) NOT NULL',
         'ALTER TABLE games ADD pegi NUMBER(2) DEFAULT 18 NOT NULL',
       ] },
-    { id: 'ddl07b', mode: 'ddl', level: 7, clause: ['DEFAULT'],
+    { id: 'ddl07b', mode: 'ddl', level: 7, difficulty: 'medium', clause: ['DEFAULT'],
       solution: "CREATE TABLE stores (\n  store_id  NUMBER(3)    PRIMARY KEY,\n  city      VARCHAR2(30) NOT NULL,\n  country   VARCHAR2(30) DEFAULT 'Spain' NOT NULL\n)",
       checks: [
         cols('STORES'),
@@ -177,7 +178,7 @@
         "CREATE TABLE stores (store_id NUMBER(3) PRIMARY KEY, city VARCHAR2(30) NOT NULL, country VARCHAR2(30) DEFAULT 'Spain')",
         "CREATE TABLE stores (store_id NUMBER(3) PRIMARY KEY, city VARCHAR2(30) NOT NULL, country VARCHAR2(30) DEFAULT 'SPAIN' NOT NULL)",
       ] },
-    { id: 'ddl08a', mode: 'ddl', level: 8, clause: ['REFERENCES'],
+    { id: 'ddl08a', mode: 'ddl', level: 8, difficulty: 'medium', clause: ['REFERENCES'],
       solution: 'CREATE TABLE game_tags (\n  tag_id   NUMBER(6)    PRIMARY KEY,\n  game_id  NUMBER(4)    NOT NULL REFERENCES games (game_id),\n  tag      VARCHAR2(20) NOT NULL\n)',
       checks: [
         cols('GAME_TAGS'),
@@ -191,7 +192,7 @@
         'CREATE TABLE game_tags (tag_id NUMBER(6) PRIMARY KEY, game_id NUMBER(4) NOT NULL REFERENCES customers (customer_id), tag VARCHAR2(20) NOT NULL)',
         'CREATE TABLE game_tags (tag_id NUMBER(6) PRIMARY KEY, game_id NUMBER(4) REFERENCES games (game_id), tag VARCHAR2(20) NOT NULL)',
       ] },
-    { id: 'ddl08b', mode: 'ddl', level: 8, clause: ['ALTER TABLE', 'REFERENCES'],
+    { id: 'ddl08b', mode: 'ddl', level: 8, difficulty: 'medium', clause: ['ALTER TABLE', 'REFERENCES'],
       solution: 'ALTER TABLE customers ADD favourite_game NUMBER(4) REFERENCES games (game_id)',
       checks: [
         cols('CUSTOMERS'),
@@ -204,7 +205,7 @@
         'ALTER TABLE customers ADD favourite_game NUMBER(4) NOT NULL REFERENCES games (game_id)',
         'ALTER TABLE customers ADD favourite_game NUMBER(4) REFERENCES customers (customer_id)',
       ] },
-    { id: 'ddl09a', mode: 'ddl', level: 9, clause: ['CHECK', 'IN'],
+    { id: 'ddl09a', mode: 'ddl', level: 9, difficulty: 'medium', clause: ['CHECK', 'IN'],
       solution: "CREATE TABLE consoles (\n  console_id  NUMBER(3)    PRIMARY KEY,\n  name        VARCHAR2(30) NOT NULL,\n  kind        VARCHAR2(10) NOT NULL CHECK (kind IN ('home', 'handheld', 'hybrid'))\n)",
       checks: [
         cols('CONSOLES'),
@@ -218,7 +219,7 @@
         'CREATE TABLE consoles (console_id NUMBER(3) PRIMARY KEY, name VARCHAR2(30) NOT NULL, kind VARCHAR2(10) NOT NULL)',
         "CREATE TABLE consoles (console_id NUMBER(3) PRIMARY KEY, name VARCHAR2(30) NOT NULL, kind VARCHAR2(10) CHECK (kind IN ('home', 'handheld', 'hybrid')))",
       ] },
-    { id: 'ddl09b', mode: 'ddl', level: 9, clause: ['DEFAULT', 'CHECK'],
+    { id: 'ddl09b', mode: 'ddl', level: 9, difficulty: 'medium', clause: ['DEFAULT', 'CHECK'],
       solution: 'ALTER TABLE games ADD discount NUMBER(2) DEFAULT 0 NOT NULL CHECK (discount BETWEEN 0 AND 50)',
       checks: [
         cols('GAMES'),
@@ -233,7 +234,7 @@
         'ALTER TABLE games ADD discount NUMBER(2) NOT NULL CHECK (discount BETWEEN 0 AND 50)',
         'ALTER TABLE games ADD discount NUMBER(2) DEFAULT 0 NOT NULL CHECK (discount < 50)',
       ] },
-    { id: 'ddl10a', mode: 'ddl', level: 10, clause: ['CHECK', 'REFERENCES'],
+    { id: 'ddl10a', mode: 'ddl', level: 10, difficulty: 'medium', clause: ['CHECK', 'REFERENCES'],
       solution: 'CREATE TABLE campaigns (\n  campaign_id  NUMBER(4) PRIMARY KEY,\n  game_id      NUMBER(4) NOT NULL REFERENCES games (game_id),\n  start_date   DATE      NOT NULL,\n  end_date     DATE      NOT NULL,\n  CHECK (end_date > start_date)\n)',
       checks: [
         cols('CAMPAIGNS'),
@@ -248,7 +249,7 @@
         'CREATE TABLE campaigns (campaign_id NUMBER(4) PRIMARY KEY, game_id NUMBER(4) NOT NULL, start_date DATE NOT NULL, end_date DATE NOT NULL, CHECK (end_date > start_date))',
         'CREATE TABLE campaigns (campaign_id NUMBER(4) PRIMARY KEY, game_id NUMBER(4) NOT NULL REFERENCES games (game_id), start_date DATE NOT NULL, end_date DATE NOT NULL)',
       ] },
-    { id: 'ddl10b', mode: 'ddl', level: 10, clause: ['UNIQUE', 'REFERENCES', 'DEFAULT'],
+    { id: 'ddl10b', mode: 'ddl', level: 10, difficulty: 'medium', clause: ['UNIQUE', 'REFERENCES', 'DEFAULT'],
       solution: 'CREATE TABLE loyalty_cards (\n  card_id      NUMBER(6) PRIMARY KEY,\n  customer_id  NUMBER(4) NOT NULL UNIQUE REFERENCES customers (customer_id),\n  points       NUMBER(6) DEFAULT 0 NOT NULL\n)',
       checks: [
         cols('LOYALTY_CARDS'),
@@ -264,7 +265,7 @@
       ] },
 
     /* ───── 11–15: composite keys, views, indexes, cascades ───── */
-    { id: 'ddl11a', mode: 'ddl', level: 11, clause: ['PRIMARY KEY', 'REFERENCES'],
+    { id: 'ddl11a', mode: 'ddl', level: 11, difficulty: 'hard', clause: ['PRIMARY KEY', 'REFERENCES'],
       solution: 'CREATE TABLE game_platforms (\n  game_id       NUMBER(4)    REFERENCES games (game_id),\n  platform      VARCHAR2(10),\n  launch_price  NUMBER(6,2)  NOT NULL,\n  PRIMARY KEY (game_id, platform)\n)',
       checks: [
         cols('GAME_PLATFORMS'),
@@ -278,7 +279,7 @@
         'CREATE TABLE game_platforms (game_id NUMBER(4), platform VARCHAR2(10), launch_price NUMBER(6,2) NOT NULL, PRIMARY KEY (game_id, platform))',
         'CREATE TABLE game_platforms (game_id NUMBER(4) PRIMARY KEY REFERENCES games (game_id), platform VARCHAR2(10) PRIMARY KEY, launch_price NUMBER(6,2) NOT NULL)',
       ] },
-    { id: 'ddl11b', mode: 'ddl', level: 11, clause: ['PRIMARY KEY', 'REFERENCES', 'CHECK'],
+    { id: 'ddl11b', mode: 'ddl', level: 11, difficulty: 'hard', clause: ['PRIMARY KEY', 'REFERENCES', 'CHECK'],
       solution: 'CREATE TABLE reviews (\n  customer_id  NUMBER(4) REFERENCES customers (customer_id),\n  game_id      NUMBER(4) REFERENCES games (game_id),\n  stars        NUMBER(1) NOT NULL CHECK (stars BETWEEN 1 AND 5),\n  PRIMARY KEY (customer_id, game_id)\n)',
       checks: [
         cols('REVIEWS'),
@@ -295,7 +296,7 @@
         'CREATE TABLE reviews (customer_id NUMBER(4), game_id NUMBER(4) REFERENCES games (game_id), stars NUMBER(1) NOT NULL CHECK (stars BETWEEN 1 AND 5), PRIMARY KEY (customer_id, game_id))',
         'CREATE TABLE reviews (customer_id NUMBER(4) PRIMARY KEY REFERENCES customers (customer_id), game_id NUMBER(4) NOT NULL REFERENCES games (game_id), stars NUMBER(1) NOT NULL CHECK (stars BETWEEN 1 AND 5))',
       ] },
-    { id: 'ddl12a', mode: 'ddl', level: 12, clause: ['CREATE VIEW', 'JOIN'],
+    { id: 'ddl12a', mode: 'ddl', level: 12, difficulty: 'hard', clause: ['CREATE VIEW', 'JOIN'],
       solution: 'CREATE VIEW sales_detail AS\nSELECT s.sale_id, c.name, g.title, s.total_paid\nFROM sales s\nJOIN customers c ON c.customer_id = s.customer_id\nJOIN games g ON g.game_id = s.game_id',
       checks: [cols('SALES_DETAIL'), 'SELECT * FROM sales_detail ORDER BY sale_id', "SELECT view_name FROM user_views WHERE view_name = 'SALES_DETAIL'"],
       template: 'CREATE VIEW game_buyers AS\nSELECT s.sale_id, g.title, c.country\nFROM sales s\nJOIN games g ON g.game_id = s.game_id\nJOIN customers c ON c.customer_id = s.customer_id',
@@ -304,7 +305,7 @@
         'CREATE VIEW sales_detail AS SELECT s.sale_id, g.title, c.name, s.total_paid FROM sales s JOIN customers c ON c.customer_id = s.customer_id JOIN games g ON g.game_id = s.game_id',
         'CREATE TABLE sales_detail AS SELECT s.sale_id, c.name, g.title, s.total_paid FROM sales s JOIN customers c ON c.customer_id = s.customer_id JOIN games g ON g.game_id = s.game_id',
       ] },
-    { id: 'ddl12b', mode: 'ddl', level: 12, clause: ['CREATE UNIQUE INDEX'],
+    { id: 'ddl12b', mode: 'ddl', level: 12, difficulty: 'hard', clause: ['CREATE UNIQUE INDEX'],
       solution: 'CREATE UNIQUE INDEX customers_name_ux ON customers (name)',
       checks: [
         IDX,
@@ -317,7 +318,7 @@
         'CREATE UNIQUE INDEX customers_name_ux ON customers (name, country)',
         'CREATE INDEX customers_country_ix ON customers (country)',
       ] },
-    { id: 'ddl13a', mode: 'ddl', level: 13, clause: ['CREATE VIEW', 'GROUP BY'],
+    { id: 'ddl13a', mode: 'ddl', level: 13, difficulty: 'hard', clause: ['CREATE VIEW', 'GROUP BY'],
       solution: 'CREATE VIEW genre_sales AS\nSELECT g.genre, COUNT(*) AS sales_count, SUM(s.total_paid) AS revenue\nFROM games g\nJOIN sales s ON s.game_id = g.game_id\nGROUP BY g.genre',
       checks: [cols('GENRE_SALES'), 'SELECT * FROM genre_sales ORDER BY genre', "SELECT view_name FROM user_views WHERE view_name = 'GENRE_SALES'"],
       template: 'CREATE VIEW country_sales AS\nSELECT c.country, COUNT(*) AS sales_count, SUM(s.total_paid) AS revenue\nFROM customers c\nJOIN sales s ON s.customer_id = c.customer_id\nGROUP BY c.country',
@@ -326,7 +327,7 @@
         'CREATE VIEW genre_sales AS SELECT g.genre, COUNT(*) AS sales_count, SUM(g.price) AS revenue FROM games g JOIN sales s ON s.game_id = g.game_id GROUP BY g.genre',
         'CREATE TABLE genre_sales AS SELECT g.genre, COUNT(*) AS sales_count, SUM(s.total_paid) AS revenue FROM games g JOIN sales s ON s.game_id = g.game_id GROUP BY g.genre',
       ] },
-    { id: 'ddl13b', mode: 'ddl', level: 13, clause: ['CREATE VIEW', 'LEFT JOIN'],
+    { id: 'ddl13b', mode: 'ddl', level: 13, difficulty: 'hard', clause: ['CREATE VIEW', 'LEFT JOIN'],
       solution: 'CREATE VIEW customer_purchases AS\nSELECT c.customer_id, c.name, COUNT(s.sale_id) AS purchases\nFROM customers c\nLEFT JOIN sales s ON s.customer_id = c.customer_id\nGROUP BY c.customer_id, c.name',
       checks: [cols('CUSTOMER_PURCHASES'), 'SELECT * FROM customer_purchases ORDER BY customer_id', "SELECT view_name FROM user_views WHERE view_name = 'CUSTOMER_PURCHASES'"],
       template: 'CREATE VIEW game_sales_count AS\nSELECT g.game_id, g.title, COUNT(s.sale_id) AS sales_count\nFROM games g\nLEFT JOIN sales s ON s.game_id = g.game_id\nGROUP BY g.game_id, g.title',
@@ -335,7 +336,7 @@
         'CREATE VIEW customer_purchases AS SELECT c.customer_id, c.name, COUNT(*) AS purchases FROM customers c LEFT JOIN sales s ON s.customer_id = c.customer_id GROUP BY c.customer_id, c.name',
         'CREATE TABLE customer_purchases AS SELECT c.customer_id, c.name, COUNT(s.sale_id) AS purchases FROM customers c LEFT JOIN sales s ON s.customer_id = c.customer_id GROUP BY c.customer_id, c.name',
       ] },
-    { id: 'ddl14a', mode: 'ddl', level: 14, clause: ['CREATE INDEX'],
+    { id: 'ddl14a', mode: 'ddl', level: 14, difficulty: 'hard', clause: ['CREATE INDEX'],
       solution: 'CREATE INDEX sales_cust_date_ix ON sales (customer_id, sale_date)',
       checks: [IDX, IDX_COLS],
       template: 'CREATE INDEX sales_game_date_ix ON sales (game_id, sale_date)',
@@ -344,7 +345,7 @@
         'CREATE INDEX sales_cust_ix ON sales (customer_id);\nCREATE INDEX sales_date_ix ON sales (sale_date)',
         'CREATE UNIQUE INDEX sales_cust_date_ix ON sales (customer_id, sale_date)',
       ] },
-    { id: 'ddl14b', mode: 'ddl', level: 14, clause: ['ON DELETE CASCADE'],
+    { id: 'ddl14b', mode: 'ddl', level: 14, difficulty: 'hard', clause: ['ON DELETE CASCADE'],
       solution: 'CREATE TABLE game_screenshots (\n  shot_id  NUMBER(6)     PRIMARY KEY,\n  game_id  NUMBER(4)     NOT NULL REFERENCES games (game_id) ON DELETE CASCADE,\n  url      VARCHAR2(100) NOT NULL UNIQUE\n)',
       checks: [
         cols('GAME_SCREENSHOTS'),
@@ -357,7 +358,7 @@
         'CREATE TABLE game_screenshots (shot_id NUMBER(6) PRIMARY KEY, game_id NUMBER(4) NOT NULL REFERENCES games (game_id), url VARCHAR2(100) NOT NULL UNIQUE)',
         'CREATE TABLE game_screenshots (shot_id NUMBER(6) PRIMARY KEY, game_id NUMBER(4) NOT NULL REFERENCES games (game_id) ON DELETE CASCADE, url VARCHAR2(100) NOT NULL)',
       ] },
-    { id: 'ddl15a', mode: 'ddl', level: 15, clause: ['CREATE VIEW', 'AVG'],
+    { id: 'ddl15a', mode: 'ddl', level: 15, difficulty: 'hard', clause: ['CREATE VIEW', 'AVG'],
       solution: 'CREATE VIEW premium_games AS\nSELECT g.title, g.genre, g.price\nFROM games g\nWHERE g.price > (SELECT AVG(g2.price) FROM games g2 WHERE g2.genre = g.genre)',
       checks: [cols('PREMIUM_GAMES'), 'SELECT * FROM premium_games ORDER BY title', "SELECT view_name FROM user_views WHERE view_name = 'PREMIUM_GAMES'"],
       template: 'CREATE VIEW big_sales AS\nSELECT s.sale_id, s.customer_id, s.total_paid\nFROM sales s\nWHERE s.total_paid > (SELECT AVG(s2.total_paid) FROM sales s2 WHERE s2.customer_id = s.customer_id)',
@@ -366,7 +367,7 @@
         'CREATE VIEW premium_games AS SELECT g.title, g.genre, g.price FROM games g WHERE g.price < (SELECT AVG(g2.price) FROM games g2 WHERE g2.genre = g.genre)',
         'CREATE TABLE premium_games AS SELECT g.title, g.genre, g.price FROM games g WHERE g.price > (SELECT AVG(g2.price) FROM games g2 WHERE g2.genre = g.genre)',
       ] },
-    { id: 'ddl15b', mode: 'ddl', level: 15, clause: ['CREATE TABLE', 'REFERENCES', 'CREATE INDEX'],
+    { id: 'ddl15b', mode: 'ddl', level: 15, difficulty: 'hard', clause: ['CREATE TABLE', 'REFERENCES', 'CREATE INDEX'],
       solution: 'CREATE TABLE platforms (\n  platform_id  NUMBER(3)    PRIMARY KEY,\n  name         VARCHAR2(30) NOT NULL\n);\nALTER TABLE sales ADD platform_id NUMBER(3) REFERENCES platforms (platform_id);\nCREATE INDEX sales_platform_ix ON sales (platform_id)',
       checks: [
         cols('PLATFORMS'),
@@ -380,6 +381,205 @@
         'CREATE TABLE platforms (platform_id NUMBER(3) PRIMARY KEY, name VARCHAR2(30) NOT NULL);\nALTER TABLE sales ADD platform_id NUMBER(3) REFERENCES platforms (platform_id)',
         'CREATE TABLE platforms (platform_id NUMBER(3) PRIMARY KEY, name VARCHAR2(30) NOT NULL);\nALTER TABLE sales ADD platform_id NUMBER(3);\nCREATE INDEX sales_platform_ix ON sales (platform_id)',
         'CREATE TABLE platforms (platform_id NUMBER(3) PRIMARY KEY, name VARCHAR2(30) NOT NULL);\nALTER TABLE sales ADD platform_id NUMBER(3) NOT NULL REFERENCES platforms (platform_id);\nCREATE INDEX sales_platform_ix ON sales (platform_id)',
+      ] },
+
+    /* ───── The third question of each rung (docs/game-quiz.md §18): with them every difficulty has 15 questions, a
+       full ladder of its own, and the progressive ladder draws from 3 per rung. ───── */
+    { id: 'ddl01c', mode: 'ddl', level: 1, difficulty: 'easy', clause: ['CREATE TABLE', 'PRIMARY KEY'],
+      solution: "CREATE TABLE tags (\n  tag_id  NUMBER(3)    PRIMARY KEY,\n  label   VARCHAR2(20) NOT NULL\n)",
+      checks: [
+        cols('TAGS'),
+        "INSERT INTO tags VALUES (1, 'co-op')",
+        "INSERT INTO tags SELECT 2, 'retro' FROM dual UNION ALL SELECT 2, 'indie' FROM dual",
+      ],
+      template: "CREATE TABLE regions (\n  region_id  NUMBER(2)    PRIMARY KEY,\n  name       VARCHAR2(30) NOT NULL\n)",
+      traps: [
+        "CREATE TABLE tags (tag_id NUMBER(3) NOT NULL, label VARCHAR2(20) NOT NULL)",
+        "CREATE TABLE tags (tag_id NUMBER(3) PRIMARY KEY, label VARCHAR2(20))",
+        "CREATE TABLE tags (tag_id NUMBER(3) PRIMARY KEY, name VARCHAR2(20) NOT NULL)",
+      ] },
+    { id: 'ddl02c', mode: 'ddl', level: 2, difficulty: 'easy', clause: ['ALTER TABLE', 'ADD'],
+      solution: "ALTER TABLE sales ADD payment_method VARCHAR2(10)",
+      checks: [
+        cols('SALES'),
+      ],
+      template: "ALTER TABLE games ADD platform VARCHAR2(10)",
+      traps: [
+        "ALTER TABLE customers ADD payment_method VARCHAR2(10)",
+        "ALTER TABLE sales ADD method VARCHAR2(10)",
+        "ALTER TABLE sales ADD payment_method VARCHAR2(10) NOT NULL",
+      ] },
+    { id: 'ddl03c', mode: 'ddl', level: 3, difficulty: 'easy', clause: ['CREATE TABLE', 'NOT NULL'],
+      solution: "CREATE TABLE gift_cards (\n  card_code   VARCHAR2(12) PRIMARY KEY,\n  amount      NUMBER(6,2)  NOT NULL,\n  expires_on  DATE         NOT NULL,\n  note        VARCHAR2(40)\n)",
+      checks: [
+        cols('GIFT_CARDS'),
+        "INSERT INTO gift_cards VALUES ('GC-001', 25, DATE '2026-12-31', NULL)",
+        "INSERT INTO gift_cards SELECT 'GC-002', 10, DATE '2026-06-30', 'birthday' FROM dual UNION ALL SELECT 'GC-002', 50, DATE '2026-06-30', NULL FROM dual",
+      ],
+      template: "CREATE TABLE vouchers (\n  voucher_code  VARCHAR2(12) PRIMARY KEY,\n  value         NUMBER(6,2)  NOT NULL,\n  valid_until   DATE         NOT NULL\n)",
+      traps: [
+        "CREATE TABLE gift_cards (card_code VARCHAR2(12) PRIMARY KEY, amount NUMBER(6,2), expires_on DATE NOT NULL, note VARCHAR2(40))",
+        "CREATE TABLE gift_cards (card_code VARCHAR2(12) PRIMARY KEY, amount NUMBER(6,2) NOT NULL, note VARCHAR2(40), expires_on DATE NOT NULL)",
+        "CREATE TABLE gift_cards (card_code VARCHAR2(12), amount NUMBER(6,2) NOT NULL, expires_on DATE NOT NULL, note VARCHAR2(40))",
+      ] },
+    { id: 'ddl04c', mode: 'ddl', level: 4, difficulty: 'easy', clause: ['ALTER TABLE', 'DROP'],
+      solution: "ALTER TABLE games DROP (stock, rating)",
+      checks: [
+        cols('GAMES'),
+      ],
+      template: "ALTER TABLE sales DROP (quantity, total_paid)",
+      traps: [
+        "ALTER TABLE games DROP COLUMN stock",
+        "ALTER TABLE games DROP (price, rating)",
+      ] },
+    { id: 'ddl05c', mode: 'ddl', level: 5, difficulty: 'easy', clause: ['CREATE TABLE', 'ADD'],
+      solution: "CREATE TABLE seasons (\n  season_code  CHAR(4)      PRIMARY KEY,\n  label        VARCHAR2(20) NOT NULL\n);\nALTER TABLE games ADD season_code CHAR(4)",
+      checks: [
+        cols('SEASONS'),
+        cols('GAMES'),
+        "INSERT INTO seasons SELECT 'W25', 'Winter' FROM dual UNION ALL SELECT 'W25', 'Winter sale' FROM dual",
+      ],
+      template: "CREATE TABLE channels (\n  channel_code  CHAR(3)      PRIMARY KEY,\n  label         VARCHAR2(20) NOT NULL\n);\nALTER TABLE sales ADD channel_code CHAR(3)",
+      traps: [
+        "CREATE TABLE seasons (season_code CHAR(4) PRIMARY KEY, label VARCHAR2(20) NOT NULL)",
+        "CREATE TABLE seasons (season_code CHAR(4) PRIMARY KEY, label VARCHAR2(20) NOT NULL);\nALTER TABLE customers ADD season_code CHAR(4)",
+        "CREATE TABLE seasons (season_code CHAR(4), label VARCHAR2(20) NOT NULL);\nALTER TABLE games ADD season_code CHAR(4)",
+      ] },
+    { id: 'ddl06c', mode: 'ddl', level: 6, difficulty: 'medium', clause: ['UNIQUE'],
+      solution: "CREATE TABLE coupons (\n  coupon_id  NUMBER(5)    PRIMARY KEY,\n  code       VARCHAR2(12) NOT NULL UNIQUE,\n  pct_off    NUMBER(2)    NOT NULL\n)",
+      checks: [
+        cols('COUPONS'),
+        "INSERT INTO coupons SELECT 1, 'WELCOME10', 10 FROM dual UNION ALL SELECT 2, 'SPRING10', 10 FROM dual",
+        "INSERT INTO coupons SELECT 3, 'SUMMER', 15 FROM dual UNION ALL SELECT 4, 'SUMMER', 20 FROM dual",
+      ],
+      template: "CREATE TABLE gamertags (\n  gamertag_id  NUMBER(6)    PRIMARY KEY,\n  tag          VARCHAR2(20) NOT NULL UNIQUE,\n  customer_id  NUMBER(4)\n)",
+      traps: [
+        "CREATE TABLE coupons (coupon_id NUMBER(5) PRIMARY KEY, code VARCHAR2(12) NOT NULL, pct_off NUMBER(2) NOT NULL)",
+        "CREATE TABLE coupons (coupon_id NUMBER(5) PRIMARY KEY, code VARCHAR2(12) NOT NULL, pct_off NUMBER(2) NOT NULL UNIQUE)",
+        "CREATE TABLE coupons (coupon_id NUMBER(5) PRIMARY KEY, code VARCHAR2(12) UNIQUE, pct_off NUMBER(2) NOT NULL)",
+      ] },
+    { id: 'ddl07c', mode: 'ddl', level: 7, difficulty: 'medium', clause: ['DEFAULT'],
+      solution: "CREATE TABLE newsletters (\n  newsletter_id  NUMBER(4)    PRIMARY KEY,\n  subject        VARCHAR2(60) NOT NULL,\n  sent           CHAR(1)      DEFAULT 'N' NOT NULL\n)",
+      checks: [
+        cols('NEWSLETTERS'),
+        "INSERT INTO newsletters (newsletter_id, subject) VALUES (1, 'Winter sale');\nSELECT sent FROM newsletters",
+        "INSERT INTO newsletters VALUES (2, 'New arrivals', 'Y');\nSELECT newsletter_id, sent FROM newsletters ORDER BY newsletter_id",
+      ],
+      template: "CREATE TABLE surveys (\n  survey_id  NUMBER(4)    PRIMARY KEY,\n  question   VARCHAR2(80) NOT NULL,\n  answers    NUMBER(5)    DEFAULT 0 NOT NULL\n)",
+      traps: [
+        "CREATE TABLE newsletters (newsletter_id NUMBER(4) PRIMARY KEY, subject VARCHAR2(60) NOT NULL, sent CHAR(1) NOT NULL)",
+        "CREATE TABLE newsletters (newsletter_id NUMBER(4) PRIMARY KEY, subject VARCHAR2(60) NOT NULL, sent CHAR(1) DEFAULT 'Y' NOT NULL)",
+        "CREATE TABLE newsletters (newsletter_id NUMBER(4) PRIMARY KEY, subject VARCHAR2(60) NOT NULL, sent CHAR(1) DEFAULT 'N')",
+      ] },
+    { id: 'ddl08c', mode: 'ddl', level: 8, difficulty: 'medium', clause: ['REFERENCES'],
+      solution: "CREATE TABLE refunds (\n  refund_id  NUMBER(6)   PRIMARY KEY,\n  sale_id    NUMBER(5)   NOT NULL REFERENCES sales (sale_id),\n  amount     NUMBER(8,2) NOT NULL\n)",
+      checks: [
+        cols('REFUNDS'),
+        "INSERT INTO refunds VALUES (1, 53, 19.98)",
+        "INSERT INTO refunds VALUES (2, 999, 5)",
+        "INSERT INTO refunds VALUES (3, 30, 44.99)",
+      ],
+      template: "CREATE TABLE game_trailers (\n  trailer_id  NUMBER(6)     PRIMARY KEY,\n  game_id     NUMBER(4)     NOT NULL REFERENCES games (game_id),\n  url         VARCHAR2(100) NOT NULL\n)",
+      traps: [
+        "CREATE TABLE refunds (refund_id NUMBER(6) PRIMARY KEY, sale_id NUMBER(5) NOT NULL, amount NUMBER(8,2) NOT NULL)",
+        "CREATE TABLE refunds (refund_id NUMBER(6) PRIMARY KEY, sale_id NUMBER(5) NOT NULL REFERENCES customers (customer_id), amount NUMBER(8,2) NOT NULL)",
+        "CREATE TABLE refunds (refund_id NUMBER(6) PRIMARY KEY, sale_id NUMBER(5) REFERENCES sales (sale_id), amount NUMBER(8,2) NOT NULL)",
+      ] },
+    { id: 'ddl09c', mode: 'ddl', level: 9, difficulty: 'medium', clause: ['DEFAULT', 'CHECK', 'IN'],
+      solution: "ALTER TABLE sales ADD channel VARCHAR2(6) DEFAULT 'store' NOT NULL CHECK (channel IN ('store', 'online'))",
+      checks: [
+        cols('SALES'),
+        "SELECT COUNT(*) FROM sales WHERE channel = 'store'",
+        "UPDATE sales SET channel = 'online' WHERE sale_id = 1",
+        "UPDATE sales SET channel = 'phone' WHERE sale_id = 1",
+      ],
+      template: "ALTER TABLE customers ADD contact VARCHAR2(5) DEFAULT 'email' NOT NULL CHECK (contact IN ('email', 'phone'))",
+      traps: [
+        "ALTER TABLE sales ADD channel VARCHAR2(6) DEFAULT 'store' NOT NULL",
+        "ALTER TABLE sales ADD channel VARCHAR2(6) DEFAULT 'online' NOT NULL CHECK (channel IN ('store', 'online'))",
+        "ALTER TABLE sales ADD channel VARCHAR2(6) DEFAULT 'store' NOT NULL CHECK (channel IN ('store', 'web'))",
+      ] },
+    { id: 'ddl10c', mode: 'ddl', level: 10, difficulty: 'medium', clause: ['REFERENCES', 'DEFAULT', 'CHECK'],
+      solution: "CREATE TABLE preorders (\n  preorder_id  NUMBER(6)   PRIMARY KEY,\n  customer_id  NUMBER(4)   NOT NULL REFERENCES customers (customer_id),\n  deposit      NUMBER(6,2) DEFAULT 5 NOT NULL CHECK (deposit >= 5)\n)",
+      checks: [
+        cols('PREORDERS'),
+        "INSERT INTO preorders (preorder_id, customer_id) VALUES (1, 4);\nSELECT deposit FROM preorders",
+        "INSERT INTO preorders VALUES (2, 4, 4.99)",
+        "INSERT INTO preorders VALUES (3, 99, 10)",
+      ],
+      template: "CREATE TABLE rentals (\n  rental_id  NUMBER(6) PRIMARY KEY,\n  game_id    NUMBER(4) NOT NULL REFERENCES games (game_id),\n  days       NUMBER(2) DEFAULT 7 NOT NULL CHECK (days >= 1)\n)",
+      traps: [
+        "CREATE TABLE preorders (preorder_id NUMBER(6) PRIMARY KEY, customer_id NUMBER(4) NOT NULL REFERENCES customers (customer_id), deposit NUMBER(6,2) NOT NULL CHECK (deposit >= 5))",
+        "CREATE TABLE preorders (preorder_id NUMBER(6) PRIMARY KEY, customer_id NUMBER(4) NOT NULL REFERENCES customers (customer_id), deposit NUMBER(6,2) DEFAULT 5 NOT NULL CHECK (deposit > 5))",
+        "CREATE TABLE preorders (preorder_id NUMBER(6) PRIMARY KEY, customer_id NUMBER(4) NOT NULL, deposit NUMBER(6,2) DEFAULT 5 NOT NULL CHECK (deposit >= 5))",
+      ] },
+    { id: 'ddl11c', mode: 'ddl', level: 11, difficulty: 'hard', clause: ['PRIMARY KEY', 'REFERENCES'],
+      solution: "CREATE TABLE game_awards (\n  game_id     NUMBER(4)    REFERENCES games (game_id),\n  award_year  NUMBER(4),\n  award       VARCHAR2(40) NOT NULL,\n  PRIMARY KEY (game_id, award_year)\n)",
+      checks: [
+        cols('GAME_AWARDS'),
+        "INSERT INTO game_awards SELECT 14, 2024, 'Best story' FROM dual UNION ALL SELECT 14, 2025, 'Best music' FROM dual UNION ALL SELECT 23, 2024, 'Best story' FROM dual",
+        "INSERT INTO game_awards SELECT 6, 2025, 'Best art' FROM dual UNION ALL SELECT 6, 2025, 'Best sound' FROM dual",
+        "INSERT INTO game_awards VALUES (99, 2025, 'Best debut')",
+      ],
+      template: "CREATE TABLE customer_years (\n  customer_id  NUMBER(4) REFERENCES customers (customer_id),\n  year         NUMBER(4),\n  points       NUMBER(6) NOT NULL,\n  PRIMARY KEY (customer_id, year)\n)",
+      traps: [
+        "CREATE TABLE game_awards (game_id NUMBER(4) PRIMARY KEY REFERENCES games (game_id), award_year NUMBER(4) NOT NULL, award VARCHAR2(40) NOT NULL)",
+        "CREATE TABLE game_awards (game_id NUMBER(4), award_year NUMBER(4), award VARCHAR2(40) NOT NULL, PRIMARY KEY (game_id, award_year))",
+        "CREATE TABLE game_awards (game_id NUMBER(4) REFERENCES games (game_id), award_year NUMBER(4) NOT NULL, award VARCHAR2(40), PRIMARY KEY (game_id, award))",
+      ] },
+    { id: 'ddl12c', mode: 'ddl', level: 12, difficulty: 'hard', clause: ['CREATE VIEW', 'JOIN', 'WHERE'],
+      solution: "CREATE VIEW racing_sales AS\nSELECT s.sale_id, g.title, s.sale_date, s.quantity\nFROM sales s\nJOIN games g ON g.game_id = s.game_id\nWHERE g.genre = 'Racing'",
+      checks: [
+        cols('RACING_SALES'),
+        "SELECT * FROM racing_sales ORDER BY sale_id",
+        "SELECT view_name FROM user_views WHERE view_name = 'RACING_SALES'",
+      ],
+      template: "CREATE VIEW cheap_game_sales AS\nSELECT s.sale_id, g.title, s.total_paid\nFROM sales s\nJOIN games g ON g.game_id = s.game_id\nWHERE g.price < 10",
+      traps: [
+        "CREATE VIEW racing_sales AS SELECT s.sale_id, g.title, s.sale_date, s.quantity FROM sales s JOIN games g ON g.game_id = s.game_id",
+        "CREATE VIEW racing_sales AS SELECT s.sale_id, s.sale_date, g.title, s.quantity FROM sales s JOIN games g ON g.game_id = s.game_id WHERE g.genre = 'Racing'",
+        "CREATE TABLE racing_sales AS SELECT s.sale_id, g.title, s.sale_date, s.quantity FROM sales s JOIN games g ON g.game_id = s.game_id WHERE g.genre = 'Racing'",
+      ] },
+    { id: 'ddl13c', mode: 'ddl', level: 13, difficulty: 'hard', clause: ['CREATE VIEW', 'GROUP BY', 'HAVING'],
+      solution: "CREATE VIEW top_customers AS\nSELECT c.customer_id, c.name, SUM(s.total_paid) AS spent\nFROM customers c\nJOIN sales s ON s.customer_id = c.customer_id\nGROUP BY c.customer_id, c.name\nHAVING SUM(s.total_paid) > 100",
+      checks: [
+        cols('TOP_CUSTOMERS'),
+        "SELECT * FROM top_customers ORDER BY customer_id",
+        "SELECT view_name FROM user_views WHERE view_name = 'TOP_CUSTOMERS'",
+      ],
+      template: "CREATE VIEW popular_games AS\nSELECT g.game_id, g.title, COUNT(*) AS sales_count\nFROM games g\nJOIN sales s ON s.game_id = g.game_id\nGROUP BY g.game_id, g.title\nHAVING COUNT(*) >= 3",
+      traps: [
+        "CREATE VIEW top_customers AS SELECT c.customer_id, c.name, SUM(s.total_paid) AS spent FROM customers c JOIN sales s ON s.customer_id = c.customer_id GROUP BY c.customer_id, c.name",
+        "CREATE VIEW top_customers AS SELECT c.customer_id, c.name, SUM(s.total_paid) AS spent FROM customers c JOIN sales s ON s.customer_id = c.customer_id WHERE s.total_paid > 100 GROUP BY c.customer_id, c.name",
+        "CREATE TABLE top_customers AS SELECT c.customer_id, c.name, SUM(s.total_paid) AS spent FROM customers c JOIN sales s ON s.customer_id = c.customer_id GROUP BY c.customer_id, c.name HAVING SUM(s.total_paid) > 100",
+      ] },
+    { id: 'ddl14c', mode: 'ddl', level: 14, difficulty: 'hard', clause: ['REFERENCES', 'ON DELETE SET NULL'],
+      solution: "ALTER TABLE customers ADD referred_by NUMBER(4) REFERENCES customers (customer_id) ON DELETE SET NULL",
+      checks: [
+        cols('CUSTOMERS'),
+        "UPDATE customers SET referred_by = 13 WHERE customer_id = 20;\nDELETE FROM customers WHERE customer_id = 13;\nSELECT customer_id, referred_by FROM customers WHERE customer_id = 20",
+        "UPDATE customers SET referred_by = 99 WHERE customer_id = 20",
+      ],
+      template: "ALTER TABLE sales ADD returned_from NUMBER(5) REFERENCES sales (sale_id) ON DELETE SET NULL",
+      traps: [
+        "ALTER TABLE customers ADD referred_by NUMBER(4) REFERENCES customers (customer_id)",
+        "ALTER TABLE customers ADD referred_by NUMBER(4) REFERENCES customers (customer_id) ON DELETE CASCADE",
+        "ALTER TABLE customers ADD referred_by NUMBER(4) REFERENCES games (game_id) ON DELETE SET NULL",
+      ] },
+    { id: 'ddl15c', mode: 'ddl', level: 15, difficulty: 'hard', clause: ['CREATE TABLE', 'REFERENCES', 'CREATE VIEW'],
+      solution: "CREATE TABLE studios (\n  studio_id  NUMBER(3)    PRIMARY KEY,\n  name       VARCHAR2(40) NOT NULL UNIQUE\n);\nALTER TABLE games ADD studio_id NUMBER(3) REFERENCES studios (studio_id);\nCREATE VIEW studio_games AS\nSELECT st.name AS studio, g.title\nFROM studios st\nJOIN games g ON g.studio_id = st.studio_id",
+      checks: [
+        cols('STUDIOS'),
+        cols('GAMES'),
+        "INSERT INTO studios VALUES (1, 'Lantern Works');\nUPDATE games SET studio_id = 1 WHERE game_id IN (6, 8);\nSELECT * FROM studio_games ORDER BY title",
+        "INSERT INTO studios SELECT 2, 'Byte Barn' FROM dual UNION ALL SELECT 3, 'Byte Barn' FROM dual",
+        "UPDATE games SET studio_id = 9 WHERE game_id = 1",
+      ],
+      template: "CREATE TABLE clubs (\n  club_id  NUMBER(3)    PRIMARY KEY,\n  name     VARCHAR2(40) NOT NULL UNIQUE\n);\nALTER TABLE customers ADD club_id NUMBER(3) REFERENCES clubs (club_id);\nCREATE VIEW club_members AS\nSELECT cl.name AS club, c.name\nFROM clubs cl\nJOIN customers c ON c.club_id = cl.club_id",
+      traps: [
+        "CREATE TABLE studios (studio_id NUMBER(3) PRIMARY KEY, name VARCHAR2(40) NOT NULL UNIQUE);\nALTER TABLE games ADD studio_id NUMBER(3) REFERENCES studios (studio_id)",
+        "CREATE TABLE studios (studio_id NUMBER(3) PRIMARY KEY, name VARCHAR2(40) NOT NULL);\nALTER TABLE games ADD studio_id NUMBER(3) REFERENCES studios (studio_id);\nCREATE VIEW studio_games AS SELECT st.name AS studio, g.title FROM studios st JOIN games g ON g.studio_id = st.studio_id",
+        "CREATE TABLE studios (studio_id NUMBER(3) PRIMARY KEY, name VARCHAR2(40) NOT NULL UNIQUE);\nALTER TABLE games ADD studio_id NUMBER(3);\nCREATE VIEW studio_games AS SELECT st.name AS studio, g.title FROM studios st JOIN games g ON g.studio_id = st.studio_id",
       ] },
   ];
   QUESTIONS.forEach((q) => { if (!bank.questions.some((x) => x.id === q.id)) bank.questions.push(q); });

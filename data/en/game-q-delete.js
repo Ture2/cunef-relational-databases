@@ -184,5 +184,97 @@
       templateNote: 'Retires the `\'Sports\'` games and their sales.',
       explain: 'Four games have no stock and three of them have sales. Delete those 4 sales first; then all four games can go.',
     },
+
+    /* The third question of each rung (docs/game-quiz.md §18). */
+    del01c: {
+      prompt: 'Sale 29 was a test entry. Delete it.',
+      clause: '**DELETE FROM** `sales` **WHERE** the key is 29.',
+      templateNote: 'Deletes one game that never sold.',
+      explain: 'A **WHERE** on the primary key deletes exactly one row. Without **WHERE**, every sale is gone.',
+    },
+    del02c: {
+      prompt: 'Customer `\'Elena Paredes\'` closes her account; she never bought anything. Delete her, finding her by name.',
+      clause: '**WHERE** `name` = the full name, written exactly.',
+      templateNote: 'Deletes a game that never sold, by its title.',
+      explain: 'Texts compare exactly, capitals included: `\'Elena paredes\'` deletes nobody. Deleting every Spanish customer fails with ORA-02292: three of them have sales.',
+    },
+    del03c: {
+      prompt: 'Delete the sales whose `total_paid` is above 59.99: they go to a separate audit.',
+      clause: '**WHERE** `total_paid` `>` 59.99.',
+      templateNote: 'Deletes the sales of less than 6.',
+      explain: 'Three sales pass 59.99: 1, 29 and 41. `>=` would also take sales 2 and 37, which cost exactly 59.99.',
+    },
+    del04c: {
+      prompt: 'Delete the sales of game 10 to customer 17, and only those.',
+      clause: 'Two conditions joined with **AND**.',
+      templateNote: 'Deletes the sales of one game to another customer.',
+      explain: '**AND** needs both: customer 17 and game 10, sales 26 and 52. With **OR** every sale of game 10 goes too.',
+    },
+    del05c: {
+      prompt: 'Delete all the sales of customer 7 except those of game 10.',
+      clause: '**AND** with `game_id <> 10`.',
+      templateNote: 'Deletes another customer\'s sales except one game.',
+      explain: '`<>` means different: sales 11, 24 and 46 go and the two of game 10 stay. **OR** would delete almost every sale in the shop.',
+    },
+    del06c: {
+      prompt: 'Delete every sale from `2025-10-01` on, that day included.',
+      clause: '**WHERE** `sale_date` `>=` a **DATE** literal.',
+      templateNote: 'Deletes the sales up to the 20th of February 2024, that day included.',
+      explain: '`>=` includes the day itself: 7 sales, from 47 to 53. Starting with `>` the 4th of October would leave sale 47.',
+    },
+    del07c: {
+      prompt: 'Delete the games that are out of stock and have no rating.',
+      clause: '`rating` **IS NULL** **AND** `stock` = 0.',
+      templateNote: 'Deletes the unrated games with 5 copies.',
+      explain: 'Only Embers of Valdren matches. `rating = NULL` is never true, so it deletes nothing; dropping the stock condition reaches games with sales: ORA-02292.',
+    },
+    del08c: {
+      prompt: 'Delete the sales of more than one copy, except those of the puzzle games 10, 11, 12 and 13.',
+      clause: '`game_id` **NOT IN** the list, **AND** `quantity > 1`.',
+      templateNote: 'Deletes the multi-copy sales of everyone except three customers.',
+      explain: '**NOT IN** keeps the four puzzle games out: sales 20, 29, 36, 41 and 53 go. With **OR** every sale outside the list goes too.',
+    },
+    del09c: {
+      prompt: 'Delete the sales of July and August 2025.',
+      clause: 'Two **EXTRACT**: the year equal to 2025 and the month **IN** (7, 8).',
+      templateNote: 'Deletes the sales of January and February 2024.',
+      explain: 'Without the year, the summer of 2024 goes too. Ending a range at `DATE \'2025-08-01\'` would keep almost all of August.',
+    },
+    del10c: {
+      prompt: 'Delete the sales of game 10 or game 4 whose `total_paid` is below 10.',
+      clause: 'Put the **OR** in parentheses, then **AND** the amount.',
+      templateNote: 'Deletes the single-copy sales of customer 2 or 7.',
+      explain: '**AND** binds before **OR**: without parentheses every sale of game 10 goes, whatever it cost. With them, 6 sales go.',
+    },
+    del11c: {
+      prompt: 'Delete all the sales of the VIP level 3 customers (the customers stay).',
+      clause: '**DELETE FROM** `sales` **WHERE** `customer_id` **IN** a subquery on `customers`.',
+      templateNote: 'Deletes the sales of the level 0 customers.',
+      explain: 'The level lives in `customers` and the rows to delete in `sales`: the subquery links them. Deleting the customers fails with ORA-02292.',
+    },
+    del12c: {
+      prompt: 'Delete the sales of every game that is out of stock now (`stock` 0).',
+      clause: 'A correlated **EXISTS**: a game with the sale\'s `game_id` and `stock` 0.',
+      templateNote: 'Deletes the sales of puzzle games with **EXISTS**.',
+      explain: 'Without `g.game_id = s.game_id` the subquery only asks if some game is out of stock, which is true: every sale goes. Here 4 sales go.',
+    },
+    del13c: {
+      prompt: 'Delete the 2025 sales whose `total_paid` is above the average `total_paid` of the 2025 sales.',
+      clause: 'The year in both places, and a subquery with **AVG** in the outer **WHERE**.',
+      templateNote: 'Deletes the 2024 sales below that year\'s average.',
+      explain: 'The 2025 average is 34.92, so 13 sales go. Without the year outside, the big 2024 sales go too.',
+    },
+    del14c: {
+      prompt: 'Remove the game with the highest `rating` from the shop, with all its sales. Find it with **MAX**, not by its id.',
+      clause: 'Two **DELETE FROM**: first its sales, then the game, both found through `MAX(rating)`.',
+      templateNote: 'Removes the lowest-rated game and its sales.',
+      explain: 'Chronicles of Ashveil (9.1) has two sales: they go first. Deleting the game first fails with ORA-02292.',
+    },
+    del15c: {
+      prompt: 'The shop closes its accounts in `\'Germany\'` that have spent less than 100 in total, never-buyers included. Delete those customers and their sales.',
+      clause: 'First the sales, then the customers; a correlated **SUM** with **NVL** for those with no sales.',
+      templateNote: 'The same clean-up for Mexican customers below 90.',
+      explain: 'Sofia Brandt (77.96) and Kai Neumann (no sales) go; Greta Vogel (107.98) stays. Without **NVL** the sum of no rows is **NULL**, and nobody is deleted.',
+    },
   });
 })();

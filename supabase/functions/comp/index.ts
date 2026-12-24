@@ -67,7 +67,8 @@ async function bank() {
     dbs[key] = { key, main: d.main_setup, hidden: d.hidden_setup || null, schema: d.schema || null, E: await loadEngine(d.schema || null, d.types || null) };
   }
   if (!Object.keys(dbs).length) fail('server', 'The competition bank is not uploaded yet.');
-  const rows = must(await db.from('comp_questions').select('*'), 'comp_questions');
+  // Every question, page by page: the API returns at most 1000 rows per request, and ten databases are 1500 questions.
+  const rows = await fetchAll('comp_questions', () => db.from('comp_questions').select('*').order('id'));
   const Q = new Map(rows.map((r: any) => [r.id, { ...r, db: r.db || 'shop' }]));
   cache = { sig, version: M.version || null, Q, dbs };
   return cache;

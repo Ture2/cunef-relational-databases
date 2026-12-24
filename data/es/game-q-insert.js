@@ -185,5 +185,97 @@
       templateNote: 'Un regalo para cada cliente español con menos de 3 compras.',
       explain: 'Moonmoss Hollow (juego 9) nunca se vendió: solo un **LEFT JOIN** lo conserva, y `NVL(SUM(s.quantity), 0)` convierte su suma **NULL** en 0. Resultado: los juegos 8 y 9.',
     },
+
+    /* La tercera pregunta de cada peldaño (docs/game-quiz.md §18). */
+    ins01c: {
+      prompt: 'Añade el juego 101 nombrando las seis columnas: `title` `\'Velvet Gambit\'`, `genre` `\'Strategy\'`, `price` 16.99, `stock` 25 y `rating` 8.4.',
+      clause: '**INSERT INTO** `games` con la lista de columnas y después **VALUES** en el mismo orden.',
+      templateNote: 'Añade un cliente nombrando todas las columnas.',
+      explain: 'Un valor por columna, en el orden de la lista. Si cambias `price` y `stock` también se ejecuta, pero guarda 25 euros y 16.99 copias.',
+    },
+    ins02c: {
+      prompt: 'Añade el juego 102, `\'Mirror Moss\'`, género `\'Puzzle\'`, precio 11.50 y 40 en `stock`, aún sin valorar. Nombra solo esas cinco columnas, en este orden: `title`, `genre`, `game_id`, `price`, `stock`.',
+      clause: 'Con tu propia lista de columnas, los **VALUES** la siguen; la `rating` que falta queda en **NULL**.',
+      templateNote: 'Añade un cliente con las columnas en otro orden.',
+      explain: 'Los valores siguen tu lista, no la tabla. Una columna que no nombras queda en **NULL**: una valoración de 0 sería un juego malísimo, no uno sin valorar.',
+    },
+    ins03c: {
+      prompt: 'Cliente 103, `\'Ilse Jansen\'` de `\'Netherlands\'`, se dio de alta el `2025-12-01` (el uno de diciembre) con nivel VIP 0. Añádela sin lista de columnas.',
+      clause: 'Un literal **DATE** siempre es año, mes, día: `DATE \'YYYY-MM-DD\'`.',
+      templateNote: 'Registra una venta con su fecha.',
+      explain: '`DATE \'2025-12-01\'` es el 1 de diciembre. Leído como día-mes da `2025-01-12`, una fecha válida de enero, y equivocada.',
+    },
+    ins04c: {
+      prompt: 'Añade el juego 104, con el título `Pilot\'s Logbook` (con el apóstrofo), género `\'Adventure\'`, precio 17.99 y 8 en `stock`. No tiene valoración: nombra solo las cinco columnas que rellenas.',
+      clause: 'Duplica la comilla dentro del texto: `\'Pilot\'\'s Logbook\'`. Deja `rating` fuera de la lista.',
+      templateNote: 'Añade un cliente con un apóstrofo en el nombre.',
+      explain: 'Una comilla dentro de un texto se escribe dos veces. Sin `rating` en la lista se guarda **NULL**; escribir 0 sería valorar el juego.',
+    },
+    ins05c: {
+      prompt: 'Kai Neumann (cliente 20) hace su primera compra: 2 copias del juego 24 a 32.99 cada una, el `2025-12-30`. Regístrala como la venta 1003 con el total que pagó.',
+      clause: '**INSERT INTO** `sales` **VALUES**: `total_paid` es cantidad × precio.',
+      templateNote: 'Registra una sola copia para otro cliente.',
+      explain: 'Dos copias a 32.99 son 65.98. `total_paid` guarda la venta entera, no el precio unitario, y `quantity` debe decir 2.',
+    },
+    ins06c: {
+      prompt: 'El `2025-12-14` Bruno Castelli (cliente 15) compra una copia del juego 22 (39.49) y una del juego 9 (19.99). Regístralas como las ventas 1004 y 1005.',
+      clause: 'Dos **INSERT INTO** `sales`, una por fila, cada una con su `sale_id`.',
+      templateNote: 'Registra dos ventas de un cliente en un mismo día.',
+      explain: 'Cada venta es una fila con su propia clave. Repetir 1004 en la segunda falla con ORA-00001, y una sola sentencia registra media compra.',
+    },
+    ins07c: {
+      prompt: 'Llega un juego nuevo: 107, `\'Tiny Tactics\'`, `\'Strategy\'`, 9.99, 10 en `stock`, sin valoración. Sofia Brandt (cliente 5) compra una copia el `2025-12-15`: venta 1006, 9.99. Registra las dos cosas.',
+      clause: 'Dos **INSERT INTO**: primero el juego, después la venta que lo referencia.',
+      templateNote: 'Añade un cliente y después su primera venta.',
+      explain: '`sales.game_id` debe apuntar a un juego que exista: insertar antes la venta falla con ORA-02291. La fila padre entra antes que la hija.',
+    },
+    ins08c: {
+      prompt: 'Añade el juego 108, `\'Ironclad Vanguard Lite\'`, género `\'Action\'`, 30 en `stock`, sin valoración. Su precio es el 60% de los 59.99 del juego completo, redondeado a 2 decimales.',
+      clause: 'Calcula el precio dentro de **VALUES** con **ROUND**(…, 2).',
+      templateNote: 'Añade una edición ligera al 70% del precio de otro juego.',
+      explain: 'El 60% es × 0.6: 59.99 × 0.6 = 35.994, redondeado 35.99. Multiplicar por 0.4 da el descuento, no el precio.',
+    },
+    ins09c: {
+      prompt: 'La cliente 109, `\'Zoe Laurent\'` de `\'France\'`, se da de alta el `2025-12-17` directamente en el nivel VIP más alto que permite la tabla. Añádela.',
+      clause: 'Mira el **CHECK** de `vip_level` en el esquema: dice qué niveles existen.',
+      templateNote: 'Añade un cliente en el nivel VIP más bajo.',
+      explain: '`vip_level` tiene **CHECK** (`vip_level BETWEEN 0 AND 3`): el nivel más alto es 3. El nivel 4 falla con ORA-02290.',
+    },
+    ins10c: {
+      prompt: 'El `2025-12-18` la cliente 110, `\'Anouk Peeters\'` de `\'Belgium\'` (VIP 0), se da de alta y compra el juego nuevo 110, `\'Cinder Courts\'` (`\'Sports\'`, 24.99, 12 en `stock`, sin valoración): venta 1013, una copia. Registra las tres filas.',
+      clause: 'Tres **INSERT INTO**: el cliente y el juego antes de la venta que apunta a los dos.',
+      templateNote: 'Añade un juego y una venta de dos copias a un cliente que ya existe.',
+      explain: 'Una venta necesita que su cliente y su juego ya existan, o falla con ORA-02291. El orden entre los dos padres da igual.',
+    },
+    ins11c: {
+      prompt: 'El cliente 1 compra, el `2026-01-02`, una copia de cada juego `\'Puzzle\'` con valoración 8 o más. `sale_id` = 1100 + `game_id`; `total_paid` = el precio del juego.',
+      clause: '**INSERT INTO** `sales` **SELECT** … **FROM** `games` **WHERE**: una venta nueva por cada juego encontrado.',
+      templateNote: 'La misma compra del cliente 2, para juegos de estrategia muy valorados.',
+      explain: '`rating >= 8` deja Quantum Knots (8.0) y Glass Labyrinth (8.6); `> 8` pierde el primero. Sky Garden Riddles no tiene valoración, y **NULL** no pasa ninguna comparación.',
+    },
+    ins12c: {
+      prompt: 'Cada venta de 2025 a un cliente de `\'Germany\'` gana una copia gratis del juego 10: una venta nueva con `sale_id` + 1000, el mismo cliente y fecha, cantidad 1 y `total_paid` 0.',
+      clause: '**INSERT INTO** `sales` **SELECT** de `sales` **JOIN** `customers`, filtrando por país y año.',
+      templateNote: 'El mismo regalo con el juego 13 para las ventas de 2024 de clientes franceses.',
+      explain: 'El país está en `customers`, así que hace falta el **JOIN**. Cumplen dos ventas (36 y 37); sin el filtro del año también reciben regalo las de 2024.',
+    },
+    ins13c: {
+      prompt: 'Para cada género con al menos 4 juegos, añade un juego recopilatorio: id = el menor `game_id` del género + 200, título = el género seguido de `\' Sampler\'`, el mismo género, el precio medio del género redondeado a 2 decimales, `stock` 0 y sin valoración.',
+      clause: '**INSERT INTO** `games` **SELECT** … **GROUP BY** `genre` **HAVING** `COUNT(*) >= 4`.',
+      templateNote: 'Un juego de colección por cada género con 3 juegos o menos.',
+      explain: 'Una fila por grupo: Action, Adventure, Puzzle y RPG tienen 4 juegos o más. **HAVING** filtra grupos después de contar; con `> 4` solo quedaría Action.',
+    },
+    ins14c: {
+      prompt: 'Los clientes que se dieron de alta en 2024 y nunca compraron un juego `\'Puzzle\'` reciben una copia gratis del juego 10 el `2026-02-10`: `sale_id` = 3000 + `customer_id`, cantidad 1 y `total_paid` 0.',
+      clause: '**NOT EXISTS** con una subconsulta que une `sales` y `games`, correlacionada por el cliente.',
+      templateNote: 'Un regalo por cada juego de acción que ningún cliente español ha comprado.',
+      explain: 'La subconsulta busca una venta de puzles de ese cliente; **NOT EXISTS** deja a los clientes 10, 11, 13, 14 y 15. Buscar cualquier venta solo encuentra al cliente 13.',
+    },
+    ins15c: {
+      prompt: 'Los clientes que han gastado más que el cliente medio (la media del total de cada comprador) reciben una copia de agradecimiento del juego 10 el `2026-03-10`: `sale_id` = 4000 + `customer_id`, cantidad 1 y `total_paid` 0.',
+      clause: '**GROUP BY** `customer_id` con **HAVING** contra una subconsulta: `AVG(SUM(total_paid))`, también agrupada por cliente.',
+      templateNote: 'Una venta por cada juego que vendió más unidades que el juego medio.',
+      explain: 'El comprador medio gastó 103.56, así que cumplen 8 clientes. `AVG(total_paid)` es la venta media (33.22), y dividir entre los 20 clientes cuenta a los que nunca compraron.',
+    },
   });
 })();

@@ -11,6 +11,17 @@ Object.assign(UI.es, {
 
   // ---- The question ----
 
+  // ---- Difficulty in study mode (docs/game-quiz.md §18) ----
+  "Difficulty": "Dificultad",
+  "Progressive": "Progresiva",
+  "Easy": "Fácil",
+  "Medium": "Media",
+  "Hard": "Difícil",
+  "Rungs 1–5 easy, 6–10 medium, 11–15 hard.": "Peldaños 1–5 fáciles, 6–10 medios y 11–15 difíciles.",
+  "All 15 rungs easy: the basics, to warm up.": "Los 15 peldaños fáciles: lo básico, para calentar.",
+  "All 15 rungs medium: groups, functions, several rows.": "Los 15 peldaños de nivel medio: grupos, funciones, varias filas.",
+  "All 15 rungs hard: the toughest questions from the first rung.": "Los 15 peldaños difíciles: las preguntas más duras desde el primero.",
+
   // ---- Lifelines ----
   "Lifelines": "Comodines",
   "The answer has {cols} and {rows}.": "La respuesta tiene {cols} y {rows}.",
@@ -92,7 +103,7 @@ Object.assign(UI.es, {
   // ---- The schema ----
   "The shop database": "La base de datos de la tienda",
   "Database: {name}": "Base de datos: {name}",
-  "The database is drawn at random: one of five.": "La base de datos se sortea: una de cinco.",
+  "The database is drawn at random: one of {n}.": "La base de datos se sortea: una de {n}.",
   "foreign key to {table}": "clave ajena a {table}",
 
   // ---- Home and search ----

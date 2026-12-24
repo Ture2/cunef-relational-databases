@@ -5,8 +5,11 @@
 //  2. Select questions: 45 ids, 3 per rung; each solution is one Oracle SELECT (checkQuery, no Oracle-only errors),
 //     returns 1–8 rows, gives the same result on a database built with the INSERTs in reverse order, and respects its
 //     band; traps fail, templates run and differ; clause words appear in the solution; grading as Oracle would.
-//  3. Mode questions (insert, update, delete, ddl): see the section header. While C1/C2 fill the banks a mode may have
-//     fewer than its 30 questions: the count is reported ('n of 30') and fails only with FULL=1 or once 30 exist.
+//  3. Mode questions (insert, update, delete, ddl): see the section header. While a bank is being filled a mode may have
+//     fewer than its 45 questions: the count is reported ('n of 45') and fails only with FULL=1 or once 45 exist.
+//  3b. Difficulty (§18): every question has `difficulty` easy | medium | hard, the band of its level; every (mode,
+//     difficulty) pool has at least 15 questions; a difficulty run draws only that difficulty, in ascending level;
+//     mixed takes 3 of each base mode; progressive draws stay as before; old saves (no difficulty) are progressive.
 //  4. GameCore: ladder, bands, prizes, draw, state transitions (pure), checkQuery, oracleCheck, grade, diagnose,
 //     checkAnswer, gradeChecks, drawMixed, mixedUnlocked, migrateV1, and the executeChecks semantics.
 // Run from tools/: node check-game-bank.mjs   (VERBOSE=1 prints the passing checks and every result too; FULL=1
@@ -269,7 +272,7 @@ for (let n = 1; n <= 15; n++) {
 }
 
 /* ---- 3. Mode questions (insert, update, delete, ddl) ----------------------------------------- */
-// Ids <prefix><rung><a|b>, 2 per rung, 30 per mode. Each solution passes checkAnswer of its mode, runs without error
+// Ids <prefix><rung><a|b|c>, 3 per rung, 45 per mode (the c questions came with the difficulty ladders, §18). Each solution passes checkAnswer of its mode, runs without error
 // and changes the state (some probe differs from the untouched database); its probes give the same results on the
 // reversed-insert database; every trap is refused, fails or grades wrong; the template passes checkAnswer, runs,
 // is not the solution and does not produce the solution's state. Insert questions only use new ids (customers and
@@ -286,14 +289,14 @@ expect(new Set(allIds).size === allIds.length, `question ids are unique across t
 MODE_KEYS.forEach((mode) => {
   section(`Mode ${mode}`);
   const qs = BANK.questions.filter((q) => G.modeOf(q) === mode);
-  const re = new RegExp(`^${PREFIX[mode]}(\\d{2})([ab])$`);
-  const complete = qs.length === 30;
-  console.log(`${mode}: ${qs.length} of 30 questions${complete ? '' : FULL ? '' : ' (partial bank: FULL=1 makes this fail)'}`);
-  if (FULL || complete) expect(complete, `[${mode}] 30 questions`);
-  qs.forEach((q) => expect(re.test(q.id) && +re.exec(q.id)[1] === q.level && q.level >= 1 && q.level <= 15, `[${q.id}] id ${PREFIX[mode]}NN(a|b) matches level ${q.level}`));
+  const re = new RegExp(`^${PREFIX[mode]}(\\d{2})([abc])$`);
+  const complete = qs.length === 45;
+  console.log(`${mode}: ${qs.length} of 45 questions${complete ? '' : FULL ? '' : ' (partial bank: FULL=1 makes this fail)'}`);
+  if (FULL || complete) expect(complete, `[${mode}] 45 questions`);
+  qs.forEach((q) => expect(re.test(q.id) && +re.exec(q.id)[1] === q.level && q.level >= 1 && q.level <= 15, `[${q.id}] id ${PREFIX[mode]}NN(a|b|c) matches level ${q.level}`));
   for (let n = 1; n <= 15; n++) {
     const k = qs.filter((q) => q.level === n).length;
-    expect(complete ? k === 2 : k <= 2, `[${mode}] rung ${n}: ${complete ? 'exactly' : 'at most'} 2 questions (${k})`);
+    expect(complete ? k === 3 : k <= 3, `[${mode}] rung ${n}: ${complete ? 'exactly' : 'at most'} 3 questions (${k})`);
   }
   const everyRung = Array.from({ length: 15 }, (_, i) => i + 1).every((l) => qs.some((q) => q.level === l));
   expect(G.ready(BANK, mode) === everyRung, `[${mode}] ready() is ${everyRung}: ${everyRung ? 'every rung has a question' : 'some rung has none yet'}`);
@@ -426,6 +429,72 @@ expect(G.checkAnswer("INSERT INTO customers VALUES (101, '2025-12-20', 'Spain', 
 const mg = G.migrateV1({ ...G.newRun(BANK, 2), level: 3 }, { prize: 20000, date: '2026-01-01' });
 expect(mg.reached.select === 8, `migrateV1: reached is the larger of the last run (2) and the best prize's rung (8) (${mg.reached.select})`);
 expect(G.migrateV1(null, { prize: 2500 }).reached.select === 5 && G.migrateV1(null, null).reached.select === undefined, 'migrateV1: a best score alone sets reached; nothing sets nothing');
+
+/* ---- 3b. Difficulty (§18) ---------------------------------------------------------------------- */
+// Every question names its difficulty (the band of its level); every (mode, difficulty) pool can fill a ladder; a
+// difficulty run keeps to that difficulty in ascending level; progressive runs and old saves are as before.
+section('Difficulty');
+const DIFFS = G.DIFFICULTIES;
+expect(JSON.stringify(DIFFS) === '["easy","medium","hard"]' && G.PROGRESSIVE === 'progressive', 'DIFFICULTIES easy, medium, hard; PROGRESSIVE is "progressive"');
+BANK.questions.forEach((q) => expect(DIFFS.includes(q.difficulty) && q.difficulty === G.band(q.level) && G.difficultyOf(q) === q.difficulty,
+  `[${q.id}] difficulty '${q.difficulty}' is the band of level ${q.level}`));
+expect(G.difficultyOf({ level: 12 }) === 'hard' && G.difficultyOf({ level: 2, difficulty: 'hard' }) === 'hard', 'difficultyOf: the field, else the band of the level');
+const BASE_MODES = ['select', ...MODE_KEYS];
+const POOLS = {};
+BASE_MODES.forEach((m) => DIFFS.forEach((d) => {
+  const n = BANK.questions.filter((q) => G.modeOf(q) === m && G.difficultyOf(q) === d).length;
+  POOLS[`${m}/${d}`] = n;
+  expect(n >= 15 && G.ready(BANK, m, d), `[${m}/${d}] ${n} questions: a full ladder (ready)`);
+}));
+DIFFS.forEach((d) => expect(G.ready(BANK, 'mixed', d), `[mixed/${d}] ready: 3 of each base mode`));
+console.log(`pools (mode × difficulty): ${BASE_MODES.map((m) => `${m} ${DIFFS.map((d) => POOLS[`${m}/${d}`]).join('/')}`).join(', ')}`);
+const QBY = new Map(BANK.questions.map((q) => [q.id, q]));
+const ascending = (ids) => ids.every((id, i) => !i || (() => { const a = QBY.get(ids[i - 1]); const b = QBY.get(id); return a.level < b.level || (a.level === b.level && a.id < b.id); })());
+[...BASE_MODES, 'mixed'].forEach((m) => DIFFS.forEach((d) => {
+  let ok = true;
+  let bad1 = '';
+  const seenD = new Set();
+  for (let s = 0; s < 120; s++) {
+    const ids = G.draw(BANK, s, m, d);
+    const qs = ids.map((id) => QBY.get(id));
+    const modes = qs.map((q) => G.modeOf(q));
+    const fits = ids.length === 15 && new Set(ids).size === 15 && qs.every((q) => q && G.difficultyOf(q) === d) && ascending(ids)
+      && (m === 'mixed' ? MODE_KEYS.concat('select').every((x) => modes.filter((y) => y === x).length === 3) : modes.every((y) => y === m));
+    if (!fits && ok) { ok = false; bad1 = `seed ${s}: ${ids.join(' ')}`; }
+    ids.forEach((id) => seenD.add(id));
+  }
+  expect(ok, `[${m}/${d}] draw: 15 different ${d} questions${m === 'mixed' ? ', 3 of each base mode' : ` of ${m}`}, in ascending level then id (120 seeds)${bad1 ? ` (${bad1})` : ''}`);
+  const pool = m === 'mixed' ? BASE_MODES.reduce((n, x) => n + POOLS[`${x}/${d}`], 0) : POOLS[`${m}/${d}`];
+  expect(seenD.size === pool, `[${m}/${d}] every question of the pool comes up (${seenD.size} of ${pool})`);
+  expect(JSON.stringify(G.draw(BANK, 77, m, d)) === JSON.stringify(G.draw(BANK, 77, m, d)) && (m !== 'mixed' || JSON.stringify(G.drawMixed(BANK, 77, d)) === JSON.stringify(G.draw(BANK, 77, m, d))), `[${m}/${d}] draw is seeded (the same seed, the same ladder)`);
+  const run = G.newRun(BANK, 77, m, d);
+  expect(run.difficulty === d && run.mode === m && JSON.stringify(run.ids) === JSON.stringify(G.draw(BANK, 77, m, d)) && G.runBand(run) === d && G.runBand(G.pass(run, 'x')) === d,
+    `[${m}/${d}] newRun records difficulty '${d}', ids = draw(…, '${d}'), the band chip says ${d} on every rung`);
+}));
+// Progressive (the default) is today's game: one question per level, the same draw with or without the argument.
+BASE_MODES.concat('mixed').forEach((m) => {
+  const a = G.draw(BANK, 31, m);
+  expect(JSON.stringify(a) === JSON.stringify(G.draw(BANK, 31, m, 'progressive')) && JSON.stringify(a) === JSON.stringify(G.draw(BANK, 31, m, undefined))
+    && a.every((id, i) => QBY.get(id).level === i + 1) && JSON.stringify(G.newRun(BANK, 31, m).ids) === JSON.stringify(a),
+  `[${m}] progressive: draw(bank, seed, mode) = draw(…, 'progressive'), one question per level`);
+});
+const prog = G.newRun(BANK, 31, 'update');
+expect(prog.difficulty === 'progressive' && G.runBand(prog) === 'easy' && G.runBand({ ...prog, level: 7 }) === 'medium' && G.runBand({ ...prog, level: 15 }) === 'hard'
+  && G.newRun(BANK, 31, 'update', 'nonsense').difficulty === 'progressive', 'newRun default: difficulty "progressive"; its band chip follows the rung; an unknown difficulty is progressive');
+// An old save (no difficulty) is a progressive run: it keeps playing and its chip follows the rung.
+const oldRun = { ...G.newRun(BANK, 8, 'delete') };
+delete oldRun.difficulty;
+let oldNext = G.pass(oldRun, 'x');
+for (let i = 0; i < 5; i++) oldNext = G.pass(oldNext, 'x');
+expect(oldNext.level === 7 && oldNext.difficulty === undefined && G.runBand(oldNext) === 'medium' && G.useLifeline(oldNext, 'clause').used.clause, 'an old save without difficulty plays on as progressive (chip = band of the rung)');
+// A bank without enough questions of a difficulty is not ready, and drawing from it says why.
+const THIN = { questions: BANK.questions.filter((q) => G.modeOf(q) === 'insert' && !/c$/.test(q.id)) };
+let thinErr = '';
+try { G.draw(THIN, 1, 'insert', 'hard'); } catch (e) { thinErr = e.message; }
+expect(!G.ready(THIN, 'insert', 'hard') && G.ready(THIN, 'insert') && /only 10 hard insert questions/.test(thinErr), `a pool of 10 is not ready for a difficulty ladder (${thinErr})`);
+// The competitive server's call (comp/index.ts: draw({ questions: [{id, mode, level}] }, seed, mode)) is unchanged.
+const lite = { questions: BANK.questions.filter((q) => G.modeOf(q) === 'insert').map((q) => ({ id: q.id, mode: q.mode, level: q.level })) };
+expect(JSON.stringify(G.draw(lite, 12345, 'insert')) === JSON.stringify(G.draw(BANK, 12345, 'insert')), 'the server\'s draw (questions without difficulty, no 4th argument) is the progressive draw');
 
 /* ---- 4. GameCore ----------------------------------------------------------------------------- */
 section('GameCore');

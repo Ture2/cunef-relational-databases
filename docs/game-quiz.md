@@ -707,7 +707,7 @@ request, memory, cold start).
 
 ## 16. Several competitive databases (round 8)
 
-Every competitive attempt draws **one of five databases** at random (uniformly, by the server, at `start`): the
+Every competitive attempt draws **one of the competitive databases** at random (five in round 8, ten since round 11, §16.4) (uniformly, by the server, at `start`): the
 video-game shop of study mode and four more, each with its own full bank of the same size and difficulty. Study
 mode is unchanged (always the shop). Mixed mode is open from the start (§13.3).
 
@@ -718,6 +718,11 @@ mode is unchanged (always the shop). Mixed mode is open from the start (§13.3).
 | `fashion` | Fashion retail chain | Cadena de moda |
 | `bank` | Retail bank | Banco minorista |
 | `law` | Law firm | Bufete de abogados |
+| `logistics` | Logistics centre | Centro logístico |
+| `library` | Public library | Biblioteca |
+| `airport` | Airport | Aeropuerto |
+| `pool` | Swimming pool | Piscina |
+| `tour` | Tour de France | Tour de Francia |
 
 All data is invented (no real people, teams, brands or firms); table and column names and data values are in
 English, texts in EN and ES, as for the shop.
@@ -747,9 +752,17 @@ English, texts in EN and ES, as for the shop.
   the question's database. The view, `my-stats`, `t-list`, `t-attempt` and the answers CSV carry `db`.
 
 ### 16.3 Page
-- The rules dialog has a fifth line: the database is drawn at random, one of five.
+- The rules dialog has a fifth line: the database is drawn at random, one of n (the databases the page knows).
 - During an attempt the schema panel starts with "Database: <name>"; four tables show as a 2 × 2 grid.
 - My attempts and the teacher's rows show the database as a tag; the teacher's detail names it.
+
+### 16.4 Five more databases (round 11)
+`logistics`, `library`, `airport`, `pool` and `tour` (table above) follow §16.1–§16.2 exactly: a public
+`data/game-comp-db-<key>.js` (loaded by `index.html`), a hidden-dataset module `tools/comp-hidden/<key>.mjs`, and a
+private bank `tools/comp/private/<key>/` of 150 questions (`<key>_cs01a … <key>_ck15b`), each the twin of the shop
+question with the same suffix, with EN and ES texts. `DBS` in `tools/comp-hidden.mjs` lists all ten. The Tour de France
+keeps the race's real name, with invented riders and teams and real places. Nothing changes in the Edge Function: it
+reads the databases from `comp_meta.dbs`, which `comp-upload.mjs` writes.
 
 ## 17. Groups: open and close the competition per group (round 9)
 
@@ -798,6 +811,78 @@ play until the teacher puts them in a group.
   board adds a group filter, the group under each name, and a Group select on a student's record.
 - Visual: the sign is a shop-door plate hanging from a pixel nail (green Open, red Closed); it swings once when a
   group turns, and on the student's closed screen (not with reduced motion).
+
+## 18. Difficulty in study mode (round 10)
+
+In **study mode only**, the player chooses the difficulty of the questions before playing, to train on harder (or
+easier) questions. Each difficulty is a **full 15-rung ladder** of its own: not "start higher up", not "filter and
+repeat". The prize ladder, the safe rungs, the lifelines, walk away and the rescue are unchanged (§1–§13). The
+Competitive side has no choice and its draw does not change.
+
+| key | EN / ES | What a run draws |
+|---|---|---|
+| `progressive` (default) | Progressive / Progresiva | today's game: one question per level 1…15, the bands rising easy → medium → hard |
+| `easy` | Easy / Fácil | 15 easy questions (levels 1–5), in ascending level |
+| `medium` | Medium / Media | 15 medium questions (levels 6–10), in ascending level |
+| `hard` | Hard / Difícil | 15 hard questions (levels 11–15), in ascending level |
+
+### 18.1 The bank
+- **`difficulty`** (`'easy' | 'medium' | 'hard'`, English values) on **every** study question, the select ones in
+  `data/game-bank.js` included. It is the band of the question's `level` (§4; checked). `level` keeps its meaning:
+  the rung of the progressive ladder.
+- **A third question per rung** in the four mode banks: ids `ins01c … ins15c`, `upd…c`, `del…c`, `ddl…c` (45 per
+  mode, 3 per rung, like select). Each is written for its band, with solution, traps, template and (DDL) probes,
+  and texts in `data/{en,es}/game-q-<mode>.js`. The progressive ladder draws from them too.
+- **Pools** (mode × easy / medium / hard): select 15 / 15 / 15, insert 15 / 15 / 15, update 15 / 15 / 15, delete
+  15 / 15 / 15, ddl 15 / 15 / 15 (before this round the four mode banks had 10 per band).
+
+### 18.2 `GameCore` (pure, also in Node and in the server's synced copy)
+```js
+GameCore.DIFFICULTIES                    // ['easy', 'medium', 'hard']
+GameCore.PROGRESSIVE                     // 'progressive'
+GameCore.difficultyOf(q)                 // q.difficulty, else band(q.level)
+GameCore.ready(bank, mode, difficulty?)  // with a difficulty: ≥ 15 questions of it (mixed: ≥ 3 of each base mode)
+GameCore.draw(bank, seed, mode, difficulty?)      // with a difficulty: 15 different questions of it, chosen with
+                                                  // rng(seed), sorted by level then id, one per rung
+GameCore.drawMixed(bank, seed, difficulty?)       // with a difficulty: 3 of each base mode, all 15 sorted the same way
+GameCore.newRun(bank, seed, mode, difficulty = 'progressive')   // the state records `difficulty`
+GameCore.runBand(state)                  // the band chip: the run's difficulty, or band(state.level) when progressive
+```
+Without a difficulty (or with `'progressive'`), every function works exactly as before: the competitive server
+still calls `draw(bank, seed, mode)` on a bank without `difficulty`. `tools/supabase-sync.mjs` copies the new
+`js/game-core.js` to `supabase/functions/_shared/`. With exactly 15 questions in a pool, a difficulty ladder always
+holds the same 15 questions (the seed matters once a pool grows past 15).
+
+### 18.3 State and store (v2, compatible)
+- A state has `difficulty`. A saved state without it is a progressive run (it loads and plays on as before).
+- In `game-quiz-v2`, `runs` and `best`, and the drafts (`game-quiz-draft-v2`) and pending rescues
+  (`game-quiz-pending-v2`), use the key `<mode>` for progressive runs (all saves from before this round) and
+  `<mode>@<difficulty>` for the others (`insert@hard`). `reached[mode]` counts progressive runs only.
+- The choice is remembered in `makeStore('game-difficulty-v1')` = `{ d }`; default `progressive`.
+
+### 18.4 Page (study only)
+- **Select screen:** beside Study | Competitive, a **Difficulty** switch Progressive | Easy | Medium | Hard
+  (`.wr-diff`, buttons `data-action="game-diff" data-value="<d>" data-fid="game-diff-<d>"`, `aria-pressed`, a
+  `role="group"` labelled "Difficulty", each button described by the one-line hint `#wr-diff-hint`). Each choice
+  carries a three-bar meter in the band colours. The tiles show the run (Continue · rung n) and the best score of
+  the chosen difficulty. The Competitive side does not show the switch.
+- **A run:** `#/game/<mode>` plays the chosen difficulty; `section.wr-game[data-difficulty]` says which. The band
+  chip shows the chosen difficulty on every rung (progressive: the band of the rung), and SQL-Bot announces a new
+  band only on the progressive ladder.
+- **Tour:** the "Six ways to play" screen mentions the difficulty.
+- Phones: the four choices in a 2 × 2 grid; no horizontal scroll at 390 px.
+
+### 18.5 Competitive database
+Migration `20261224140000_comp_difficulty.sql`: `comp_questions.difficulty text generated always as (case when
+level <= 5 then 'easy' when level <= 10 then 'medium' else 'hard' end) stored`, so both sides use the same
+vocabulary. The upload never writes it; the competitive draw and the Edge Function do not read it.
+
+### 18.6 Checks
+`tools/check-game-bank.mjs` (every question's `difficulty`, the pools, a difficulty draw keeps to its difficulty in
+ascending level, mixed takes 3 of each mode, progressive draws unchanged, old saves play on, the server's call
+unchanged), `tools/check-game-text.mjs` (the 60 new texts), `tools/check-game.mjs` §5b (the switch with mouse, Enter
+and Space, remembered, hidden on Competitive; an old save loading as progressive; a Hard run: draw, chip, reload, best
+kept per difficulty; Mixed Hard; 390 px; `SHOTS` saves `difficulty-{select,hard-run}-{1440,390}-{en,es}.png`).
 
 ## 19. Group owners, archive and invitations (round 11)
 

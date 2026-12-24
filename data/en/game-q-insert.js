@@ -185,5 +185,97 @@
       templateNote: 'A gift for each Spanish customer with fewer than 3 purchases.',
       explain: 'Moonmoss Hollow (game 9) never sold: only a **LEFT JOIN** keeps it, and `NVL(SUM(s.quantity), 0)` turns its **NULL** sum into 0. The result: games 8 and 9.',
     },
+
+    /* The third question of each rung (docs/game-quiz.md §18). */
+    ins01c: {
+      prompt: 'Add game 101 naming all six columns: `title` `\'Velvet Gambit\'`, `genre` `\'Strategy\'`, `price` 16.99, `stock` 25 and `rating` 8.4.',
+      clause: '**INSERT INTO** `games` with the column list, then **VALUES** in the same order.',
+      templateNote: 'Adds a customer, naming every column.',
+      explain: 'One value per column, in the order of the list. Swapping `price` and `stock` still runs, but stores 25 euros and 16.99 copies.',
+    },
+    ins02c: {
+      prompt: 'Add game 102, `\'Mirror Moss\'`, genre `\'Puzzle\'`, price 11.50 and 40 in stock, not rated yet. Name only those five columns, in this order: `title`, `genre`, `game_id`, `price`, `stock`.',
+      clause: 'With your own column list, the **VALUES** follow it; the missing `rating` becomes **NULL**.',
+      templateNote: 'Adds a customer with the columns in another order.',
+      explain: 'The values follow your list, not the table. A column left out gets **NULL**: a rating of 0 would mean a very bad game, not an unrated one.',
+    },
+    ins03c: {
+      prompt: 'Customer 103, `\'Ilse Jansen\'` from `\'Netherlands\'`, signed up on `2025-12-01` (the first of December) with VIP level 0. Add her without a column list.',
+      clause: 'A **DATE** literal is always year, month, day: `DATE \'YYYY-MM-DD\'`.',
+      templateNote: 'Records a sale with its date.',
+      explain: '`DATE \'2025-12-01\'` is the 1st of December. Reading it as day-month gives `2025-01-12`, a valid date in January, and the wrong one.',
+    },
+    ins04c: {
+      prompt: 'Add game 104, titled `Pilot\'s Logbook` (with the apostrophe), genre `\'Adventure\'`, price 17.99 and 8 in stock. It has no rating: name only the five columns you fill.',
+      clause: 'Double the quote inside the text: `\'Pilot\'\'s Logbook\'`. Leave `rating` out of the list.',
+      templateNote: 'Adds a customer whose name has an apostrophe.',
+      explain: 'A quote inside a text is written twice. Leaving `rating` out stores **NULL**; writing 0 would rate the game.',
+    },
+    ins05c: {
+      prompt: 'Kai Neumann (customer 20) makes his first purchase: 2 copies of game 24 at 32.99 each, on `2025-12-30`. Record it as sale 1003 with the total he paid.',
+      clause: '**INSERT INTO** `sales` **VALUES**: `total_paid` is quantity × price.',
+      templateNote: 'Records a single copy for another customer.',
+      explain: 'Two copies at 32.99 are 65.98. `total_paid` holds the whole sale, not the unit price, and `quantity` must say 2.',
+    },
+    ins06c: {
+      prompt: 'On `2025-12-14` Bruno Castelli (customer 15) buys one copy of game 22 (39.49) and one of game 9 (19.99). Record them as sales 1004 and 1005.',
+      clause: 'Two **INSERT INTO** `sales`, one per row, each with its own `sale_id`.',
+      templateNote: 'Records two sales of one customer on one day.',
+      explain: 'Each sale is one row with its own key. Reusing 1004 for the second fails with ORA-00001, and one statement alone records half the purchase.',
+    },
+    ins07c: {
+      prompt: 'A new game arrives: 107, `\'Tiny Tactics\'`, `\'Strategy\'`, 9.99, 10 in stock, no rating. Sofia Brandt (customer 5) buys one copy on `2025-12-15`: sale 1006, 9.99. Record both.',
+      clause: 'Two **INSERT INTO**: the game first, then the sale that points to it.',
+      templateNote: 'Adds a customer and then their first sale.',
+      explain: '`sales.game_id` must point to an existing game: inserting the sale first fails with ORA-02291. The parent row goes in before the child.',
+    },
+    ins08c: {
+      prompt: 'Add game 108, `\'Ironclad Vanguard Lite\'`, genre `\'Action\'`, 30 in stock, no rating. Its price is 60% of the full game\'s 59.99, rounded to 2 decimals.',
+      clause: 'Compute the price inside **VALUES** with **ROUND**(…, 2).',
+      templateNote: 'Adds a lite edition at 70% of another game\'s price.',
+      explain: '60% is × 0.6: 59.99 × 0.6 = 35.994, rounded 35.99. Multiplying by 0.4 gives the discount, not the price.',
+    },
+    ins09c: {
+      prompt: 'Customer 109, `\'Zoe Laurent\'` from `\'France\'`, signs up on `2025-12-17` straight into the highest VIP level the table allows. Add her.',
+      clause: 'Look at the **CHECK** on `vip_level` in the schema: it says which levels exist.',
+      templateNote: 'Adds a customer at the lowest VIP level.',
+      explain: '`vip_level` has **CHECK** (`vip_level BETWEEN 0 AND 3`): the highest level is 3. Level 4 fails with ORA-02290.',
+    },
+    ins10c: {
+      prompt: 'On `2025-12-18` customer 110, `\'Anouk Peeters\'` from `\'Belgium\'` (VIP 0), signs up and buys the new game 110, `\'Cinder Courts\'` (`\'Sports\'`, 24.99, 12 in stock, no rating): sale 1013, one copy. Record all three rows.',
+      clause: 'Three **INSERT INTO**: the customer and the game before the sale that points to both.',
+      templateNote: 'Adds a game and a sale of two copies to an existing customer.',
+      explain: 'A sale needs its customer and its game to exist already, or it fails with ORA-02291. The order of the two parents does not matter.',
+    },
+    ins11c: {
+      prompt: 'Customer 1 buys, on `2026-01-02`, one copy of every `\'Puzzle\'` game rated 8 or more. `sale_id` = 1100 + `game_id`; `total_paid` = the game\'s price.',
+      clause: '**INSERT INTO** `sales` **SELECT** … **FROM** `games` **WHERE**: one new sale per game found.',
+      templateNote: 'The same purchase by customer 2, for highly rated strategy games.',
+      explain: '`rating >= 8` keeps Quantum Knots (8.0) and Glass Labyrinth (8.6); `> 8` loses the first. Sky Garden Riddles has no rating, and **NULL** passes no comparison.',
+    },
+    ins12c: {
+      prompt: 'Every 2025 sale to a customer from `\'Germany\'` earns a free copy of game 10: a new sale with `sale_id` + 1000, the same customer and date, quantity 1 and `total_paid` 0.',
+      clause: '**INSERT INTO** `sales` **SELECT** from `sales` **JOIN** `customers`, filtered by country and year.',
+      templateNote: 'The same bonus with game 13 for French customers\' 2024 sales.',
+      explain: 'The country lives in `customers`, so the **JOIN** is needed. Two sales qualify (36 and 37); without the year filter the 2024 sales get bonuses too.',
+    },
+    ins13c: {
+      prompt: 'For each genre with at least 4 games, add a sampler game: id = the genre\'s smallest `game_id` + 200, title = the genre followed by `\' Sampler\'`, the same genre, the genre\'s average price rounded to 2 decimals, `stock` 0, no rating.',
+      clause: '**INSERT INTO** `games` **SELECT** … **GROUP BY** `genre` **HAVING** `COUNT(*) >= 4`.',
+      templateNote: 'A collection game for each genre with 3 games or fewer.',
+      explain: 'One row per group: Action, Adventure, Puzzle and RPG have 4 or more games. **HAVING** filters groups after counting; `> 4` would keep only Action.',
+    },
+    ins14c: {
+      prompt: 'Customers who signed up in 2024 and never bought a `\'Puzzle\'` game get a free copy of game 10 on `2026-02-10`: `sale_id` = 3000 + `customer_id`, quantity 1, `total_paid` 0.',
+      clause: '**NOT EXISTS** with a subquery joining `sales` and `games`, correlated on the customer.',
+      templateNote: 'A gift for each action game no Spanish customer has bought.',
+      explain: 'The subquery looks for a puzzle sale of that customer; **NOT EXISTS** keeps customers 10, 11, 13, 14 and 15. Checking only for any sale finds just customer 13.',
+    },
+    ins15c: {
+      prompt: 'Customers who have spent more than the average customer (the average of each buyer\'s total) get a thank-you copy of game 10 on `2026-03-10`: `sale_id` = 4000 + `customer_id`, quantity 1, `total_paid` 0.',
+      clause: '**GROUP BY** `customer_id` with **HAVING** against a subquery: `AVG(SUM(total_paid))`, also grouped by customer.',
+      templateNote: 'A sale for each game that sold more units than the average game.',
+      explain: 'The average buyer spent 103.56, so 8 customers qualify. `AVG(total_paid)` is the average sale (33.22), and dividing by all 20 customers counts those who never bought.',
+    },
   });
 })();

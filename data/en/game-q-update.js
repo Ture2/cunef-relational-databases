@@ -184,5 +184,97 @@
       templateNote: 'Rates games with 4 or more sales by their average copies per sale.',
       explain: 'Only discounted games change: Ironclad Vanguard to 57.99 and Pitchside Heroes to 46.39. Without **WHERE**, unsold games would get **NULL** (ORA-01407).',
     },
+
+    /* The third question of each rung (docs/game-quiz.md §18). */
+    upd01c: {
+      prompt: 'Nuno Barros (customer 13) is promoted: set his `vip_level` to 2.',
+      clause: '**UPDATE** `customers` **SET** the level **WHERE** the key is 13.',
+      templateNote: 'Sets the stock of one game.',
+      explain: 'The **WHERE** on the primary key touches exactly one row. Without it, all 20 customers would become level 2.',
+    },
+    upd02c: {
+      prompt: 'Bramble Knight (game 16) is reclassified as `\'Adventure\'`, and a recount finds 12 copies in stock. Change both columns in one statement.',
+      clause: 'One **SET** with two assignments separated by a comma.',
+      templateNote: 'Changes the country and the VIP level of one customer.',
+      explain: 'Several columns go in one **SET**, separated by commas. `stock = stock + 12` would add to the 2 copies there were, giving 14.',
+    },
+    upd03c: {
+      prompt: 'The signup date of `\'Renata Quiroga\'` was mistyped: it is `2024-05-07`, not 2024-05-17. Fix it, finding her by name.',
+      clause: '**SET** a **DATE** literal, **WHERE** `name` is hers.',
+      templateNote: 'Corrects the date of one sale.',
+      explain: '`DATE \'2024-05-07\'` is year, month, day. Filtering by `country = \'Mexico\'` would change three customers instead of one.',
+    },
+    upd04c: {
+      prompt: 'Sale 29 recorded one copy too many of game 14 (69.99). Take one off `quantity` and 69.99 off `total_paid`, starting from the values it has.',
+      clause: 'Arithmetic on the old values in **SET**: `quantity - 1` and `total_paid - 69.99`.',
+      templateNote: 'Adds one copy to another sale and its price to the total.',
+      explain: 'Both columns change together, or the sale stops adding up. Filtering by `game_id = 14` would also cut sale 1, which had a single copy.',
+    },
+    upd05c: {
+      prompt: 'Customer 15 moves to `\'Switzerland\'` and climbs two VIP levels from the one he has. Change both in one statement.',
+      clause: '**SET** `country` and `vip_level = vip_level + 2`, **WHERE** the key is 15.',
+      templateNote: 'Moves another customer and raises their level by one.',
+      explain: 'Bruno Castelli was level 0, so he ends at 2. Writing the change on the old value keeps the rule right whatever the level was.',
+    },
+    upd06c: {
+      prompt: 'A shipment arrives: every `\'RPG\'` game gets 10 more copies in `stock`.',
+      clause: '**UPDATE** with a **WHERE** on `genre`: one statement changes every matching row.',
+      templateNote: 'Lowers the price of every action game by 1.',
+      explain: '`stock = stock + 10` adds to what each game had; `stock = 10` would overwrite it. Texts compare exactly: `\'Rpg\'` matches no game.',
+    },
+    upd07c: {
+      prompt: 'New rule: customers who signed up on or after `2025-01-01` start at VIP level 0. Apply it.',
+      clause: '**WHERE** `signup_date` `>=` a **DATE** literal.',
+      templateNote: 'Moves the oldest customers to level 1.',
+      explain: 'Four customers signed up in 2025; Elena Paredes and Ximena Robles drop to 0. `vip_level - 1` would push Hugo Lacroix below 0: ORA-02290.',
+    },
+    upd08c: {
+      prompt: 'Games rated below 7, and games with no rating at all, get 15% off, rounded to 2 decimals.',
+      clause: 'Count a missing rating as 0 with **NVL**, then **ROUND**(…, 2) the new price.',
+      templateNote: '5 more copies of the games rated above 8.5 or unrated.',
+      explain: '`rating < 7` is unknown for **NULL**, so the 4 unrated games would be skipped. `NVL(rating, 0)` brings them in: 7 games in all.',
+    },
+    upd09c: {
+      prompt: 'Restock every game in one statement: games with `stock` 0 get 5; games with fewer than 10 get their stock doubled; the rest stay as they are.',
+      clause: 'A **CASE** in **SET** with two **WHEN**, the zero first, and an **ELSE** that keeps the value.',
+      templateNote: 'Moves level 0 customers to 1 and level 3 to 2.',
+      explain: '**CASE** stops at the first true branch: test `stock < 10` first and 0 × 2 stays 0. Without **ELSE** the other games get **NULL**: ORA-01407.',
+    },
+    upd10c: {
+      prompt: 'Customers from `\'Spain\'` or `\'Portugal\'` who signed up in 2024 go up one VIP level, without passing the top level 3.',
+      clause: '**WHERE** with **IN** and `EXTRACT(YEAR FROM …)`; cap the level with `LEAST`.',
+      templateNote: 'French and Italian customers of 2023 go down one level, never below 0.',
+      explain: 'Nuno Barros rises to 1; Alba Montero is already at 3 and `LEAST(4, 3)` keeps her there. Plain `+ 1` breaks the **CHECK**: ORA-02290.',
+    },
+    upd11c: {
+      prompt: 'Every game that `\'Valentina Ocampo\'` has ever bought gets 3 more copies in stock (once per game, however many times she bought it).',
+      clause: '**WHERE** `game_id` **IN** a subquery that joins `sales` and `customers` and filters by name.',
+      templateNote: 'One more copy of every game Greta Vogel bought.',
+      explain: '**IN** asks whether the game is in the list, so game 10, bought twice, still gets 3. An uncorrelated **EXISTS** is true for every game.',
+    },
+    upd12c: {
+      prompt: 'For every `\'Action\'` game, set `stock` to the number of different customers who have bought it.',
+      clause: 'A correlated subquery in **SET** with **COUNT**(**DISTINCT** `customer_id`).',
+      templateNote: 'Italian customers\' VIP level becomes their number of different games, at most 3.',
+      explain: 'The subquery runs once per game, matching `s.game_id = g.game_id`. Pixel Brawlers had 4 buyers but 7 units, so `SUM(quantity)` gives another stock.',
+    },
+    upd13c: {
+      prompt: 'Customers who have bought at least 4 different games go up one VIP level, never above 3.',
+      clause: '**IN** a subquery with **GROUP BY** `customer_id` **HAVING** **COUNT**(**DISTINCT** `game_id`) `>= 4`; cap with `LEAST`.',
+      templateNote: '5 more copies of the games bought by 4 or more different customers.',
+      explain: 'Customers 2, 7 and 10 qualify. Valentina Ocampo is at 3 already: without `LEAST` she would reach 4, and the **CHECK** refuses it with ORA-02290.',
+    },
+    upd14c: {
+      prompt: 'Games that no customer from `\'Spain\'` has ever bought get 10% off, rounded to 2 decimals (games never sold included).',
+      clause: 'A correlated **NOT EXISTS** whose subquery joins `sales` and `customers`.',
+      templateNote: 'Customers who never bought an action game go back to level 0.',
+      explain: 'Spanish customers bought 8 different games, so 16 get the discount. **NOT IN** the sales list would only reach the 3 games nobody ever bought.',
+    },
+    upd15c: {
+      prompt: 'Recompute every VIP level as the number of different genres the customer has bought, at most 3. Customers who never bought end at 0.',
+      clause: 'A correlated subquery joining `sales` and `games`, **COUNT**(**DISTINCT** `g.genre`), wrapped in `LEAST`.',
+      templateNote: 'Each game\'s stock becomes the number of countries it was sold to.',
+      explain: '**COUNT** over no rows is 0, so non-buyers need no **NVL**. Valentina Ocampo bought 4 genres: without `LEAST`, level 4 breaks the **CHECK**.',
+    },
   });
 })();

@@ -11,7 +11,9 @@
 //      lifelines, reload, walking away, Play again and Choose another mode; then a rescue and a loss at rung 7.
 //   4. Delete played to a full win and Structure to rung 6 (reached); Mixed played from a fresh progress (no
 //      unlock needed): one statement kind per band, the big chip, a pass and a wrong-kind refusal.
-//   5. Migration of the v1 keys; the onboarding tour on the select screen (n of 6, with "Study or competitive")
+//   5. Migration of the v1 keys; difficulty in study mode (§18): the Progressive | Easy | Medium | Hard switch (mouse,
+//      Enter, Space, remembered, hidden on the Competitive side), an old save loading as progressive, a Hard run
+//      (draw, chip, reload, best kept per difficulty), Mixed Hard, the switch and a Hard run at 390 px; the onboarding tour on the select screen (n of 6, with "Study or competitive")
 //      and in a run (n of 6, the spotlight); always light on a dark site; snippets, schema names and the language
 //      switch; the layout at 1440 and 390 px, light and dark site: select screen, tour, run and end screen.
 //   6. Competitive on Supabase (§15), with COMP=1 (or --comp) only, against the LOCAL stack (Docker): the set-up
@@ -239,7 +241,7 @@ const TOOLS = join(ROOT, 'tools');
 const PRIV = {};
 if (COMP) {
   // Every competitive database (docs/game-quiz.md §16): the shop's files and tools/comp/private/<db>/<mode>.json.
-  for (const dir of ['', 'f1', 'fashion', 'bank', 'law']) {
+  for (const dir of ['', 'f1', 'fashion', 'bank', 'law', 'logistics', 'library', 'airport', 'pool', 'tour']) {
     for (const m of BASE_MODES) {
       const f = join(TOOLS, 'comp', 'private', dir, `${m}.json`);
       if (!existsSync(f)) continue;
@@ -904,6 +906,139 @@ for (const lang of LANGS) {
     await ready(page, 'select');
     expect((await state(page)).level === 3 && (await page.evaluate((keys) => keys.filter((k) => localStorage.getItem(k) !== null), V1_KEYS)).length === 0, `${L} migration happens once: the same run after a reload`);
     expect(problems.length === 0, `${L} migration: no page errors or missing translations ${problems.join(' | ')}`);
+    await context.close();
+  }
+
+  /* ---- 5b. Difficulty in study mode (docs/game-quiz.md §18): the switch, an old save, a Hard run, Mixed Hard ---- */
+  {
+    const { context, page, problems } = await open(lang);
+    // No competition server here: the Competitive side shows its set-up message, and the switch must not show.
+    await context.route('**/data/game-comp-config.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: "'use strict';\nconst GAME_COMP_CONFIG = { supabaseUrl: '', anonKey: '', limitMinutes: 60, dailyAttempts: 3 };\n" }));
+    await page.goto(`${base}#/`);
+    await page.waitForSelector('.home');
+    // A v2 save from before §18: a progressive insert run at rung 3 (no difficulty field) and a best of 250.
+    const old = await page.evaluate(() => {
+      let s = GameCore.newRun(GAME_BANK, 5, 'insert');
+      for (let k = 0; k < 2; k++) s = GameCore.pass(s, 'x');
+      delete s.difficulty;
+      localStorage.setItem('game-quiz-v2', JSON.stringify({ v: 2, runs: { insert: s }, best: { insert: { prize: 250, date: '2026-01-01T00:00:00.000Z' } }, reached: { insert: 2 } }));
+      return s;
+    });
+    await page.evaluate(() => { location.hash = '#/game'; });
+    await ready(page, '');
+    const sw = () => page.evaluate(() => ({
+      btns: [...document.querySelectorAll('.wr-diff-seg [data-action="game-diff"]')].map((b) => ({ v: b.dataset.value, on: b.getAttribute('aria-pressed') === 'true', text: b.textContent.replace(/\s+/g, ' ').trim(), desc: b.getAttribute('aria-describedby'), tag: b.tagName })),
+      group: !!document.querySelector('.wr-diff-seg[role="group"][aria-labelledby="wr-diff-k"]') && !!(document.querySelector('#wr-diff-k') || {}).textContent,
+      hint: ((document.querySelector('#wr-diff-hint') || {}).textContent || '').replace(/\s+/g, ' ').trim(),
+      stored: JSON.parse(localStorage.getItem('game-difficulty-v1') || 'null'),
+      focus: (document.activeElement && document.activeElement.dataset.fid) || '',
+    }));
+    const names = await page.evaluate(() => ['Progressive', 'Easy', 'Medium', 'Hard'].map((k) => t(k)));
+    let d = await sw();
+    expect(d.btns.map((b) => b.v).join() === 'progressive,easy,medium,hard' && d.btns.every((b, i) => b.tag === 'BUTTON' && b.text === names[i] && b.desc === 'wr-diff-hint') && d.group,
+      `${L} difficulty: the study select screen has the switch ${d.btns.map((b) => b.text).join(' | ')} (buttons in a labelled group, each described by the hint)`);
+    expect(d.btns[0].on && d.btns.filter((b) => b.on).length === 1 && d.stored === null && d.hint === await tr(page, 'Rungs 1–5 easy, 6–10 medium, 11–15 hard.'), `${L} difficulty: Progressive is the default (${d.hint})`);
+    let tl = await tileOf(page, 'insert');
+    expect(tl.go === await tr(page, 'Continue · rung {n}', { n: 3 }) && nbsp(tl.best) === nbsp(await tr(page, 'Best {prize}', { prize: M(250) })), `${L} difficulty: an old save loads as progressive: the insert tile says "${tl.go}" and "${tl.best}"`);
+    // Choose Hard with the mouse, Easy with Enter, Medium with Space: remembered, focus stays on the choice.
+    await page.click('[data-fid="game-diff-hard"]');
+    d = await sw();
+    tl = await tileOf(page, 'insert');
+    expect(d.btns[3].on && d.btns.filter((b) => b.on).length === 1 && d.stored && d.stored.d === 'hard' && d.focus === 'game-diff-hard' && d.hint === await tr(page, 'All 15 rungs hard: the toughest questions from the first rung.'),
+      `${L} difficulty: Hard pressed, saved in game-difficulty-v1, focus kept on it, hint "${d.hint}"`);
+    expect(tl.go === await page.evaluate(() => (LANG === 'es' ? 'Jugar' : 'Play')) && !tl.best, `${L} difficulty: under Hard the insert tile has its own state: "${tl.go}", no best`);
+    await page.focus('[data-fid="game-diff-easy"]');
+    await page.keyboard.press('Enter');
+    d = await sw();
+    expect(d.btns[1].on && d.stored.d === 'easy' && d.focus === 'game-diff-easy', `${L} difficulty: Enter on Easy chooses it and keeps the focus`);
+    await page.focus('[data-fid="game-diff-medium"]');
+    await page.keyboard.press('Space');
+    d = await sw();
+    expect(d.btns[2].on && d.stored.d === 'medium' && d.focus === 'game-diff-medium', `${L} difficulty: Space on Medium chooses it`);
+    await page.reload();
+    await ready(page, '');
+    d = await sw();
+    expect(d.btns[2].on && d.stored.d === 'medium', `${L} difficulty: the choice survives a reload`);
+    // Competitive: no difficulty switch (the competitive draw never changes).
+    await page.click('[data-fid="game-side-comp"]');
+    await page.waitForSelector('[data-fid="game-side-comp"][aria-pressed="true"]');
+    expect(await page.$('.wr-diff') === null, `${L} difficulty: the Competitive side shows no difficulty switch`);
+    await page.click('[data-fid="game-side-study"]');
+    await page.waitForSelector('.wr-diff');
+    // A Hard run of update: 15 hard questions, ascending level, the chip says Hard on every rung.
+    await page.click('[data-fid="game-diff-hard"]');
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/difficulty-select-1440-${lang}.png`, fullPage: true });
+    await page.click('[data-fid="game-mode-update"]');
+    await ready(page, 'update');
+    let s = await state(page);
+    const hardIds = await page.evaluate((seed) => GameCore.draw(GAME_BANK, seed, 'update', 'hard'), SEED);
+    const info = await page.evaluate((ids) => ids.map((id) => { const q = GAME_BANK.questions.find((x) => x.id === id); return { level: q.level, d: GameCore.difficultyOf(q), m: GameCore.modeOf(q) }; }), s.ids);
+    expect(s.difficulty === 'hard' && same(s.ids, hardIds) && info.every((x) => x.d === 'hard' && x.m === 'update') && info.every((x, i) => !i || x.level >= info[i - 1].level),
+      `${L} difficulty: Hard update run: ids = GameCore.draw(seed, 'update', 'hard'), all hard update questions, ascending level (${info.map((x) => x.level).join(' ')})`);
+    const band = () => page.$eval('#wr-question .wr-band', (b) => ({ cls: b.className, text: b.textContent.trim() })).catch(() => null);
+    const hardName = await page.evaluate(() => GAME_TEXT.bands.hard);
+    let b = await band();
+    expect(b && /is-hard/.test(b.cls) && b.text === hardName && await page.getAttribute('section.wr-game', 'data-difficulty') === 'hard', `${L} difficulty: rung 1 of a Hard run shows the chip "${b && b.text}"`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/difficulty-hard-run-1440-${lang}.png`, fullPage: true });
+    s = await lockIn(page, (await current(page)).solution);
+    b = await band();
+    expect(s.level === 2 && b && /is-hard/.test(b.cls) && b.text === hardName, `${L} difficulty: rung 2 still says ${b && b.text}`);
+    await page.reload();
+    await ready(page, 'update');
+    s = await state(page);
+    expect(s.level === 2 && s.difficulty === 'hard' && same(s.ids, hardIds), `${L} difficulty: the Hard run comes back after a reload (rung 2)`);
+    // Walk away with 100: the best is kept for update@hard only.
+    await page.click('[data-fid="game-walk"]');
+    await page.waitForSelector('#wr-confirm[data-kind="walk"]');
+    await page.click('[data-fid="game-confirm-yes"]');
+    await page.waitForSelector('#wr-end');
+    let v2 = await store(page);
+    expect(v2.best['update@hard'] && v2.best['update@hard'].prize === 100 && !v2.best.update && v2.runs['update@hard'].status === 'walked' && v2.runs.insert && v2.runs.insert.level === 3,
+      `${L} difficulty: best scores are kept per difficulty (update@hard 100, no progressive update best; the old insert run untouched)`);
+    await go(page, '#/game', '');
+    tl = await tileOf(page, 'update');
+    expect(nbsp(tl.best) === nbsp(await tr(page, 'Best {prize}', { prize: M(100) })), `${L} difficulty: under Hard the update tile shows "${tl.best}"`);
+    await page.click('[data-fid="game-diff-progressive"]');
+    tl = await tileOf(page, 'update');
+    expect(!tl.best, `${L} difficulty: under Progressive the update tile has no best`);
+    // The old progressive insert run goes on, with the chip of its rung.
+    await page.click('[data-fid="game-mode-insert"]');
+    await ready(page, 'insert');
+    s = await state(page);
+    b = await band();
+    expect(s.level === 3 && same(s.ids, old.ids) && s.difficulty === undefined && b && /is-easy/.test(b.cls) && await page.getAttribute('section.wr-game', 'data-difficulty') === 'progressive',
+      `${L} difficulty: the old insert run plays on as progressive at rung 3 (chip ${b && b.text})`);
+    // Mixed Hard: 3 hard questions of each base mode, ascending level.
+    await go(page, '#/game', '');
+    await page.click('[data-fid="game-diff-hard"]');
+    await page.click('[data-fid="game-mode-mixed"]');
+    await ready(page, 'mixed');
+    s = await state(page);
+    const mx = await page.evaluate((ids) => ids.map((id) => { const q = GAME_BANK.questions.find((x) => x.id === id); return { level: q.level, d: GameCore.difficultyOf(q), m: GameCore.modeOf(q) }; }), s.ids);
+    const per = BASE_MODES.map((m) => mx.filter((x) => x.m === m).length);
+    expect(s.difficulty === 'hard' && same(s.ids, await page.evaluate((seed) => GameCore.drawMixed(GAME_BANK, seed, 'hard'), SEED)) && mx.every((x) => x.d === 'hard') && per.every((n) => n === 3) && mx.every((x, i) => !i || x.level >= mx[i - 1].level),
+      `${L} difficulty: Mixed Hard: 3 hard questions of each mode (${per.join(' ')}), ascending level`);
+    expect(problems.length === 0, `${L} difficulty: no page errors or missing translations ${problems.join(' | ')}`);
+    await context.close();
+  }
+  // The switch and a Hard run on a phone: no horizontal scroll, the four choices on screen.
+  {
+    const { context, page, problems } = await open(lang, { width: 390, height: 844, scale: 2 });
+    await page.goto(`${base}#/game`);
+    await ready(page, '');
+    await page.click('[data-fid="game-diff-hard"]');
+    await page.mouse.move(0, 0);
+    let m = await noHScroll(page);
+    const inside = await page.$$eval('.wr-diff-btn', (l) => l.every((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.height >= 40; }));
+    expect(m.sw <= m.iw && inside, `${L} 390px difficulty: the switch fits, no horizontal scroll (${m.sw} <= ${m.iw})`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/difficulty-select-390-${lang}.png`, fullPage: true });
+    await page.click('[data-fid="game-mode-select"]');
+    await ready(page, 'select');
+    await page.evaluate(() => scrollTo(0, 0));
+    m = await noHScroll(page);
+    expect(m.sw <= m.iw && (await state(page)).difficulty === 'hard', `${L} 390px difficulty: a Hard run, no horizontal scroll (${m.sw} <= ${m.iw})`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/difficulty-hard-run-390-${lang}.png`, fullPage: true });
+    expect(problems.length === 0, `${L} 390px difficulty: no page errors or missing translations ${problems.join(' | ')}`);
     await context.close();
   }
 

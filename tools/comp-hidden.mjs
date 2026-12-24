@@ -41,7 +41,7 @@ export const PRIVATE_DIR = join(HERE, 'comp/private');
 export const SEED_FILE = join(PRIVATE_DIR, 'hidden-seed.txt');
 export const HIDDEN_FILE = join(PRIVATE_DIR, 'hidden-setup.sql');
 // The competitive databases (§16): the shop keeps the original paths; every other one keeps its files in a folder.
-export const DBS = ['shop', 'f1', 'fashion', 'bank', 'law'];
+export const DBS = ['shop', 'f1', 'fashion', 'bank', 'law', 'logistics', 'library', 'airport', 'pool', 'tour'];
 export const dbDir = (db = 'shop') => (db === 'shop' ? PRIVATE_DIR : join(PRIVATE_DIR, db));
 export const seedFile = (db = 'shop') => join(dbDir(db), 'hidden-seed.txt');
 export const hiddenFile = (db = 'shop') => join(dbDir(db), 'hidden-setup.sql');

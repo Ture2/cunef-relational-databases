@@ -90,8 +90,11 @@ for (const f of files) {
     if (!/^(\[?YOUR[-_]|<|\$\{|\*+$|\.\.\.|…)/i.test(m[1])) problems.push(`${f}: a postgres URL with a password (${m[0].slice(0, 24)}…)`);
   }
   if (secrets.length && !f.startsWith('tools/comp/')) {
+    // Also as JavaScript reads it: SQL written in a string literal keeps its newlines and quotes as escapes
+    // ("CREATE VIEW v AS\nSELECT …", 'Captain\'s'), which the plain text would never match.
     const t = norm(text);
-    secrets.forEach(([what, s]) => { if (!shared.has(s) && t.includes(s)) problems.push(`${f}: contains the ${what}`); });
+    const unescaped = norm(text.replace(/\\[nrt]/g, ' ').replace(/\\(['"`\\])/g, '$1'));
+    secrets.forEach(([what, s]) => { if (!shared.has(s) && (t.includes(s) || unescaped.includes(s))) problems.push(`${f}: contains the ${what}`); });
   }
 }
 

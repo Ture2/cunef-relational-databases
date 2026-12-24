@@ -185,5 +185,97 @@
       templateNote: 'Crea `stores`, enlaza `customers` con ellas e indexa el enlace.',
       explain: 'La tabla padre tiene que existir antes de que una clave ajena apunte a ella. La columna nueva queda opcional: las 53 ventas existentes no tienen plataforma.',
     },
+
+    /* La tercera pregunta de cada peldaño (docs/game-quiz.md §18). */
+    ddl01c: {
+      prompt: 'Crea `tags` con `tag_id` (`NUMBER(3)`, clave primaria) y `label` (`VARCHAR2(20)`, obligatoria).',
+      clause: '**CREATE TABLE** con **PRIMARY KEY** y **NOT NULL**.',
+      templateNote: 'Crea `regions` con una clave y un nombre obligatorio.',
+      explain: '**PRIMARY KEY** rechaza un `tag_id` repetido (ORA-00001). Una columna obligatoria necesita **NOT NULL**, y los nombres deben ser los pedidos.',
+    },
+    ddl02c: {
+      prompt: 'Añade a `sales` una columna opcional `payment_method` (`VARCHAR2(10)`).',
+      clause: '**ALTER TABLE** `sales` **ADD** con la columna.',
+      templateNote: 'Añade una columna opcional a `games`.',
+      explain: 'Las 53 ventas ya existen y no tienen método: no se les puede añadir una columna **NOT NULL** sin **DEFAULT**.',
+    },
+    ddl03c: {
+      prompt: 'Crea `gift_cards`: `card_code` (`VARCHAR2(12)`, clave primaria), `amount` (`NUMBER(6,2)`, obligatoria), `expires_on` (`DATE`, obligatoria) y `note` (`VARCHAR2(40)`, opcional), en ese orden.',
+      clause: '**CREATE TABLE** con **NOT NULL** en las dos columnas obligatorias.',
+      templateNote: 'Crea `vouchers` con un código, un valor y una fecha.',
+      explain: 'Un texto también puede ser clave primaria. El orden importa: la comprobación lee las columnas en el orden en que las creaste.',
+    },
+    ddl04c: {
+      prompt: 'La tienda deja de controlar el `stock` y las valoraciones: elimina las columnas `stock` y `rating` de `games` en una sentencia.',
+      clause: '**ALTER TABLE** … **DROP** (`col1`, `col2`).',
+      templateNote: 'Elimina dos columnas de `sales`.',
+      explain: '`DROP (stock, rating)` elimina las dos a la vez; **DROP COLUMN** solo admite una. Eliminar `price` perdería los precios.',
+    },
+    ddl05c: {
+      prompt: 'Crea `seasons` (`season_code` `CHAR(4)` clave primaria, `label` `VARCHAR2(20)` obligatoria) y después añade a `games` un `season_code` opcional (`CHAR(4)`).',
+      clause: 'Dos sentencias: **CREATE TABLE** y después **ALTER TABLE** `games` **ADD**.',
+      templateNote: 'Crea `channels` y añade un código de canal a `sales`.',
+      explain: 'Cada sentencia acaba en `;`. La columna nueva es opcional porque los 24 juegos aún no tienen temporada.',
+    },
+    ddl06c: {
+      prompt: 'Crea `coupons`: `coupon_id` (`NUMBER(5)`, clave primaria), `code` (`VARCHAR2(12)`, obligatoria y nunca repetida) y `pct_off` (`NUMBER(2)`, obligatoria).',
+      clause: '**UNIQUE** en `code`, además de **NOT NULL**.',
+      templateNote: 'Crea `gamertags` con una etiqueta única.',
+      explain: '**UNIQUE** rechaza un `code` repetido (ORA-00001). Dos cupones pueden dar el mismo descuento, así que `pct_off` no debe ser única.',
+    },
+    ddl07c: {
+      prompt: 'Crea `newsletters`: `newsletter_id` (`NUMBER(4)`, clave primaria), `subject` (`VARCHAR2(60)`, obligatoria) y `sent` (`CHAR(1)`, obligatoria, `\'N\'` si no se indica).',
+      clause: '**DEFAULT** `\'N\'` y **NOT NULL** en `sent`.',
+      templateNote: 'Crea `surveys` cuyas respuestas empiezan en 0.',
+      explain: 'Un **INSERT** que no da `sent` recibe `\'N\'`. Sin **DEFAULT** falla con ORA-01400, porque la columna es **NOT NULL**.',
+    },
+    ddl08c: {
+      prompt: 'Crea `refunds`: `refund_id` (`NUMBER(6)`, clave primaria), `sale_id` (`NUMBER(5)`, obligatoria, una venta de `sales`) y `amount` (`NUMBER(8,2)`, obligatoria).',
+      clause: '**REFERENCES** `sales (sale_id)` en una columna obligatoria.',
+      templateNote: 'Crea `game_trailers` enlazada con `games`.',
+      explain: 'La clave ajena rechaza un reembolso de la venta 999, que no existe (ORA-02291). Apuntar a `customers` comprobaría la tabla equivocada.',
+    },
+    ddl09c: {
+      prompt: 'Añade a `sales` una columna obligatoria `channel` (`VARCHAR2(6)`), `\'store\'` por defecto, que solo admite `\'store\'` u `\'online\'`.',
+      clause: '**DEFAULT**, **NOT NULL** y un **CHECK** con **IN** en el mismo **ADD**.',
+      templateNote: 'Añade a `customers` una preferencia de contacto obligatoria.',
+      explain: 'El **DEFAULT** rellena las 53 ventas que ya existen con `\'store\'`. El **CHECK** rechaza `\'phone\'` con ORA-02290.',
+    },
+    ddl10c: {
+      prompt: 'Crea `preorders`: `preorder_id` (`NUMBER(6)`, clave primaria), `customer_id` (`NUMBER(4)`, obligatoria, un cliente de `customers`) y `deposit` (`NUMBER(6,2)`, obligatoria, 5 por defecto, nunca menos de 5).',
+      clause: '**REFERENCES**, **DEFAULT** 5 y **CHECK** (`deposit >= 5`).',
+      templateNote: 'Crea `rentals` de al menos un día, 7 por defecto.',
+      explain: '`>= 5` admite exactamente 5, el propio valor por defecto; con `> 5` el valor por defecto rompería el **CHECK**. Una señal de 4.99 falla con ORA-02290.',
+    },
+    ddl11c: {
+      prompt: 'Crea `game_awards`: `game_id` (`NUMBER(4)`, un juego de `games`), `award_year` (`NUMBER(4)`) y `award` (`VARCHAR2(40)`, obligatoria). Un juego gana como mucho un premio por año: la clave es la pareja.',
+      clause: 'Una **PRIMARY KEY** compuesta (`game_id`, `award_year`), y **REFERENCES** en `game_id`.',
+      templateNote: 'Crea `customer_years` con una fila por cliente y año.',
+      explain: 'Un juego puede ganar en 2024 y en 2025, pero no dos veces en 2025 (ORA-00001). Una clave solo sobre `game_id` permitiría un único premio.',
+    },
+    ddl12c: {
+      prompt: 'Crea la vista `racing_sales` con `sale_id`, el `title` del juego, `sale_date` y `quantity`, en ese orden, para las ventas de juegos `\'Racing\'`.',
+      clause: '**CREATE VIEW** … **AS** **SELECT** con un **JOIN** a `games` y un **WHERE** sobre `genre`.',
+      templateNote: 'Crea una vista de las ventas de juegos de menos de 10.',
+      explain: 'Una vista guarda la consulta, no las filas. El género está en `games`, de ahí el **JOIN**; el orden de las columnas es el pedido. Muestra 5 ventas.',
+    },
+    ddl13c: {
+      prompt: 'Crea la vista `top_customers` con `customer_id`, `name` y `spent` (la suma de su `total_paid`), solo para los clientes que han gastado más de 100.',
+      clause: '**JOIN**, **GROUP BY** el cliente y **HAVING** sobre la **SUM**.',
+      templateNote: 'Crea una vista de los juegos con 3 ventas o más.',
+      explain: '**HAVING** filtra los grupos por su total; un **WHERE** sobre `total_paid` miraría ventas sueltas. La vista lista 8 clientes.',
+    },
+    ddl14c: {
+      prompt: 'Añade a `customers` un `referred_by` opcional (`NUMBER(4)`): el cliente que lo recomendó. Si ese cliente se borra, la columna se vacía en vez de impedir el borrado.',
+      clause: 'Una clave ajena a la misma tabla: **REFERENCES** `customers (customer_id)` **ON DELETE SET NULL**.',
+      templateNote: 'Enlaza una devolución con la venta de la que viene.',
+      explain: 'Una tabla puede apuntarse a sí misma. **ON DELETE SET NULL** vacía `referred_by`; sin él el borrado falla (ORA-02292), y con **CASCADE** se borraría también el cliente recomendado.',
+    },
+    ddl15c: {
+      prompt: 'Crea `studios` (`studio_id` `NUMBER(3)` clave primaria, `name` `VARCHAR2(40)` obligatoria y única), añade a `games` un `studio_id` opcional que la referencie y crea la vista `studio_games` con `studio` (el nombre del estudio) y `title`.',
+      clause: 'Tres sentencias: **CREATE TABLE**, **ALTER TABLE** … **ADD** con **REFERENCES** y **CREATE VIEW** con un **JOIN**.',
+      templateNote: 'El mismo diseño para clubes de clientes.',
+      explain: 'Primero el padre, después la clave ajena y luego la vista que los une. En la vista solo salen los juegos con estudio, porque usa un **JOIN** interno.',
+    },
   });
 })();
