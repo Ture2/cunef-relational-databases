@@ -8,7 +8,9 @@
 #   run's summary, so the reviewer sees it before approving.
 # - server runs in the `production` environment: it waits for a required reviewer, and only then gets the secrets
 #   (environment secrets SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD). Migrations first, then the function: the new
-#   function reads the new columns.
+#   function reads the new columns. The project is production, so the CLI asks to confirm every hosted change; there
+#   is no terminal here, so --yes answers it, and only in this job, which starts after the reviewer's Approve (the
+#   approval is the confirmation; the dry run changes nothing and has no --yes).
 # - site publishes the page last, so a page that needs a new server never goes live before it. If the server job is
 #   rejected or fails, the site is not published either.
 # - Run it by hand (Actions → Deploy → Run workflow) to publish the site again, optionally with the server too.
@@ -67,7 +69,9 @@ jobs:
             files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
             mig=false; fun=false
             if echo "$files" | grep -qE '^supabase/migrations/'; then mig=true; fi
-            if echo "$files" | grep -qE '^(supabase/functions/|supabase/config\.toml$|js/game-core\.js$|js/oracle-dialect\.js$)'; then fun=true; fi
+            # The function, its engine, or this workflow itself (a change to how it deploys redeploys it, so the site
+            # never goes out ahead of a function the last run failed to deploy).
+            if echo "$files" | grep -qE '^(supabase/functions/|supabase/config\.toml$|js/game-core\.js$|js/oracle-dialect\.js$|\.github/workflows/deploy\.yml$)'; then fun=true; fi
           fi
           echo "migrations=$mig" >> "$GITHUB_OUTPUT"
           echo "function=$fun" >> "$GITHUB_OUTPUT"
@@ -121,12 +125,12 @@ jobs:
         run: npx supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --dry-run --workdir ..
       - name: Apply the migrations
         if: needs.plan.outputs.migrations == 'true'
-        run: npx supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --workdir ..
+        run: npx supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --yes --workdir ..
       - name: Deploy the function comp
         if: needs.plan.outputs.function == 'true'
         run: |
           node supabase-sync.mjs
-          npx supabase functions deploy comp --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt --workdir ..
+          npx supabase functions deploy comp --remote="$SUPABASE_PROJECT_REF" --no-verify-jwt --yes --workdir ..
       - name: The function answers
         run: |
           sleep 5
