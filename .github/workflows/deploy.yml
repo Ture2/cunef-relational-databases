@@ -1,0 +1,156 @@
+# Deploys the site and, when it changed, the competition server (supabase/README-deploy.md, "Automatic deploy").
+#
+#   push to main ──► plan ──► server (waits for the teacher's Approve) ──► site (GitHub Pages)
+#                      │            migrations, then the function           │
+#                      └── nothing server-side changed: server is skipped ──┘
+#
+# - plan (no secrets) lists what changed in the push: new migrations, the function or its engine. That list is in the
+#   run's summary, so the reviewer sees it before approving.
+# - server runs in the `production` environment: it waits for a required reviewer, and only then gets the secrets
+#   (environment secrets SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD). Migrations first, then the function: the new
+#   function reads the new columns.
+# - site publishes the page last, so a page that needs a new server never goes live before it. If the server job is
+#   rejected or fails, the site is not published either.
+# - Run it by hand (Actions → Deploy → Run workflow) to publish the site again, optionally with the server too.
+#
+# Never deployed from here: the question bank (tools/comp-upload.mjs needs the private files and the service-role key)
+# and the dashboard settings (SMTP, auth hook, CAPTCHA). Both stay manual.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      server:
+        description: 'Also deploy the competition server (pending migrations and the comp function)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One deploy at a time, in push order; a newer push waits instead of cancelling one that is half done.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  SUPABASE_PROJECT_REF: mbumfoxhmsrlytjwuypb   # public (it is in the site's config and the docs)
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      migrations: ${{ steps.diff.outputs.migrations }}
+      function: ${{ steps.diff.outputs.function }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: What changed on the server side
+        id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+          MANUAL_SERVER: ${{ inputs.server }}
+        run: |
+          set -euo pipefail
+          if [ "$MANUAL" = "true" ]; then
+            if [ "$MANUAL_SERVER" = "true" ]; then mig=true; fun=true; else mig=false; fun=false; fi
+            files="(run by hand)"
+          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            # No previous commit to compare with (a new branch or a force push): deploy everything; db push only
+            # applies the migrations the project does not have yet.
+            mig=true; fun=true; files="(no previous commit to compare with: everything)"
+          else
+            files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+            mig=false; fun=false
+            if echo "$files" | grep -qE '^supabase/migrations/'; then mig=true; fi
+            if echo "$files" | grep -qE '^(supabase/functions/|supabase/config\.toml$|js/game-core\.js$|js/oracle-dialect\.js$)'; then fun=true; fi
+          fi
+          echo "migrations=$mig" >> "$GITHUB_OUTPUT"
+          echo "function=$fun" >> "$GITHUB_OUTPUT"
+          {
+            echo "## What this deploy does"
+            echo
+            echo "- Site (GitHub Pages): yes, last."
+            echo "- Database migrations: **$mig**"
+            if [ "$mig" = "true" ] && [ "$files" != "(run by hand)" ]; then
+              echo "$files" | grep -E '^supabase/migrations/' | sed 's/^/  - `/; s/$/`/' || true
+            fi
+            echo "- Function \`comp\`: **$fun**"
+            if [ "$mig" = "true" ] || [ "$fun" = "true" ]; then
+              echo
+              echo "The **server** job waits for your approval (Review deployments → production → Approve)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  server:
+    needs: plan
+    if: needs.plan.outputs.migrations == 'true' || needs.plan.outputs.function == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    defaults:
+      run:
+        working-directory: tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/package-lock.json
+      - name: Install the tools (Supabase CLI, sql.js)
+        run: npm ci --no-audit --no-fund
+      - name: Secrets check
+        run: node check-no-secrets.mjs
+      - name: The function's engine copies match js/ (else run node supabase-sync.mjs and commit)
+        run: node supabase-sync.mjs --check
+      - name: Missing secrets
+        if: env.SUPABASE_ACCESS_TOKEN == '' || env.SUPABASE_DB_PASSWORD == ''
+        run: |
+          echo "::error::Add SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD to the production environment (supabase/README-deploy.md)."
+          exit 1
+      - name: Migrations that will be applied
+        if: needs.plan.outputs.migrations == 'true'
+        run: npx supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --dry-run --workdir ..
+      - name: Apply the migrations
+        if: needs.plan.outputs.migrations == 'true'
+        run: npx supabase db push --remote="$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD" --workdir ..
+      - name: Deploy the function comp
+        if: needs.plan.outputs.function == 'true'
+        run: |
+          node supabase-sync.mjs
+          npx supabase functions deploy comp --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt --workdir ..
+      - name: The function answers
+        run: |
+          sleep 5
+          out=$(curl -s -X POST "https://$SUPABASE_PROJECT_REF.supabase.co/functions/v1/comp" -H "Content-Type: application/json" -d '{"op":"status"}')
+          echo "$out"
+          echo "$out" | grep -q '"code":"auth"' || { echo "::error::The comp function does not answer as expected (a call without a token must say auth)."; exit 1; }
+
+  site:
+    needs: [plan, server]
+    # After the server when it ran (and only if it succeeded); right away when it was skipped.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.server.result == 'success' || needs.server.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      # The repository as it is, as the branch deploy served it (no build step); .git and .github are left out.
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deploy
+        uses: actions/deploy-pages@v4

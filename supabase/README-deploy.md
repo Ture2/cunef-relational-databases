@@ -97,6 +97,40 @@ All commands run from `tools/` (the Supabase CLI is a dev dependency there): `cd
     `{"error":{"code":"auth",…},"serverTime":…}`:
     `curl -s -X POST https://mbumfoxhmsrlytjwuypb.supabase.co/functions/v1/comp -H "Content-Type: application/json" -d "{\"op\":\"status\"}"`
 
+## Automatic deploy (GitHub Actions, with your approval)
+
+`.github/workflows/deploy.yml` replaces steps 5, 6 and 10's push for every later change. On each push to `main`:
+1. **plan** lists what changed: new migrations, the function (`supabase/functions/`, `supabase/config.toml`) or its
+   engine (`js/game-core.js`, `js/oracle-dialect.js`). The list is in the run's summary.
+2. **server** (only when something there changed) **waits for your Approve** (Actions → the run → Review deployments
+   → production → Approve). Then: secrets check, engine copies check, `db push --dry-run` (printed), `db push`,
+   `supabase-sync` and `functions deploy comp`, and a call without a token must answer `auth`. Reject it and nothing
+   is deployed, the site neither.
+3. **site** publishes GitHub Pages last, so a page that needs the new server never goes live before it. With nothing
+   to deploy on the server side, it publishes at once.
+
+Actions → Deploy → Run workflow publishes again by hand (tick the box to deploy the server too). The question bank
+(`comp-upload.mjs`) and the dashboard settings stay manual.
+
+**One-time setup** (in this order; the values are typed in GitHub's pages, never in a file or a chat):
+1. **A Supabase access token:** supabase.com → Account → Access Tokens → Generate new token (name it
+   `github-deploy`; copy it once).
+2. **The `production` environment:** GitHub → the repository → Settings → Environments → New environment
+   `production`:
+   - Deployment protection rules: **Required reviewers** → yourself (leave "Prevent self-review" off when you are
+     the only maintainer); Save.
+   - Deployment branches and tags: **Selected branches** → add `main`.
+   - Environment secrets: `SUPABASE_ACCESS_TOKEN` (the token) and `SUPABASE_DB_PASSWORD` (Dashboard → Project
+     Settings → Database; reset it there if unknown). From a terminal instead: `gh secret set SUPABASE_ACCESS_TOKEN
+     --env production` and `gh secret set SUPABASE_DB_PASSWORD --env production` (each asks for the value).
+3. **Pages from the workflow:** Settings → Pages → Build and deployment → Source: **GitHub Actions**. Do it
+   **before** pushing the workflow to `main`: with the old "Deploy from a branch" the push would publish the page at
+   once, ahead of the server. Until the first run the site stays as it is.
+4. Push `main` (with the workflow). The first run shows its plan; approve the server job.
+
+If an approved server job fails, fix the cause and use Re-run failed jobs: `db push` applies only the migrations the
+project does not have yet, and deploying the same function twice is harmless.
+
 During the course: a free project pauses after a week without traffic. If students see "The competition server is
 not responding", restore it from the dashboard.
 

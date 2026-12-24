@@ -10,7 +10,7 @@ learn relational databases by doing: short concept cards, runnable SQL, quizzes 
 that say exactly what is wrong and why. It also hosts **Query for a Million / Una consulta por un millón**,
 an SQL quiz arcade with a server-graded competitive side for @cunef.edu accounts.
 
-Live site: https://ture2.github.io/cunef-relational-databases/ (GitHub Pages, branch `main`, folder `/`).
+Live site: https://ture2.github.io/cunef-relational-databases/ (GitHub Pages, published from `main` by `.github/workflows/deploy.yml`).
 
 ## Technical stack
 
@@ -122,8 +122,10 @@ Browser checks serve the repository themselves; they need Playwright's Chromium.
 - Never write a service-role / `sb_secret` key, the database password or `COMP_KEY` into a file, a command
   line or the chat. The user types them in their own terminal (`Read-Host -AsSecureString`).
 - Deploying (`npx supabase db push --remote`, `functions deploy comp --no-verify-jwt`, `comp-upload.mjs`)
-  touches the real project and needs the user's explicit OK each time. Steps:
-  [supabase/README-deploy.md](supabase/README-deploy.md). Contract: `docs/game-quiz.md` §15.
+  touches the real project and needs the user's explicit OK each time. A push to `main` runs
+  `.github/workflows/deploy.yml`: migrations and the function wait for the user's Approve in the `production`
+  environment, then GitHub Pages publishes the site (so pushing `main` is itself a deploy request: only when the
+  user asks). Steps: [supabase/README-deploy.md](supabase/README-deploy.md). Contract: `docs/game-quiz.md` §15.
 - Local stack (Docker): `cd tools && npx supabase start --workdir ..`, `node supabase-sync.mjs`,
   `node comp-upload.mjs --local`; codes arrive in Mailpit at `http://127.0.0.1:54324`.
 
