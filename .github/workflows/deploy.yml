@@ -90,7 +90,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.migrations == 'true' || needs.plan.outputs.function == 'true'
     runs-on: ubuntu-latest
-    environment: production   # required reviewer; holds SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD
+    environment: production
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
